@@ -10,6 +10,9 @@ namespace Octgn.Play
         {
             Id = id;
             _key = key;
+
+            ShowCount = true;
+            CanDrag = true;
             this.Source = "pack://application:,,,/Resources/Markers/" + _key + ".png";
         }
 

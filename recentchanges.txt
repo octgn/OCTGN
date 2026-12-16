@@ -1,1 +1,1 @@
-Added a generic accept header for python webRead requests 
+Fixed default markers having no count and can't drag off card
