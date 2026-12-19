@@ -36,6 +36,20 @@ namespace Octgn.Online.GameService
         }
 
         /// <summary>
+        /// Asks every feed one question in the background, so that the slow first connection
+        /// to a feed is paid for when the service starts and not by the first host.
+        /// </summary>
+        public static void WarmUp() {
+            Task.Run(() => {
+                try {
+                    _catalog.Value.Lookup(Guid.Empty, new Version(0, 0));
+                } catch (Exception ex) {
+                    Log.Warn(nameof(WarmUp), ex);
+                }
+            });
+        }
+
+        /// <summary>
         /// What the game server should be told about the game a table is requested for. This
         /// never fails: when nothing can be found out, the answer is that nothing is known.
         /// </summary>
@@ -49,6 +63,12 @@ namespace Octgn.Online.GameService
                 var published = await _catalog.Value.LookupAsync(game.GameId, version, patience);
 
                 Log.Info($"Published copy of {game.GameName} ({game.GameId}) {version}: {published}");
+
+                if (published.Status == PublishedGameStatus.UnknownVersion && !AppConfig.Instance.RefuseUnpublishedVersions) {
+                    // The game is published, this version of it isn't. Unless the service is set
+                    // up to refuse that, it is treated like a game nothing is known about.
+                    return PublishedGame.None;
+                }
 
                 return published;
             } catch (Exception ex) {

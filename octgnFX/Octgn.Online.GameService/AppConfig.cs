@@ -55,6 +55,18 @@ namespace Octgn.Online.GameService
         }
 
         /// <summary>
+        /// What to do with a table for a version that isn't on a feed, of a game that is. False,
+        /// the default: the table opens, and players are compared with the host's copy, as for a
+        /// game that isn't published at all. True: only a developer mode host can open it.
+        /// </summary>
+        public bool RefuseUnpublishedVersions {
+            get {
+                bool refuse;
+                return bool.TryParse(ConfigurationManager.AppSettings[nameof(RefuseUnpublishedVersions)], out refuse) && refuse;
+            }
+        }
+
+        /// <summary>
         /// How long a host waits for the published package to be fetched before the table is
         /// started without it.
         /// </summary>

@@ -41,6 +41,7 @@ namespace Octgn.Online.GameService
 
         public static void Start() {
             _gameListener.StartListening();
+            PublishedGames.WarmUp();
             _updateWebsiteTimer.Elapsed += UpdateWebsiteTimerOnElapsed;
             if (EnableUpdateTimer)
                 _updateWebsiteTimer.Start();
