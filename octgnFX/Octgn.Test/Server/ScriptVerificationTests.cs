@@ -99,6 +99,8 @@ namespace Octgn.Test.Server
                 Assert.IsTrue(host.Player.SaidHello);
                 Assert.AreEqual(Player.HOSTPLAYERID, host.Player.Id);
                 Assert.AreEqual(TableVerification.Host, table.Context.State.Verification);
+                Assert.IsFalse(table.Context.Game.IsDeveloperMode);
+                Assert.AreEqual("Verification fixture", table.Context.Game.Name);
                 Assert.AreEqual("1:" + HashA, table.Context.State.TableFingerprint);
 
                 var frames = host.ReadFrames();
@@ -180,6 +182,8 @@ namespace Octgn.Test.Server
 
                 Assert.IsTrue(host.Player.SaidHello);
                 Assert.AreEqual(TableVerification.Developer, table.Context.State.Verification);
+                Assert.IsTrue(table.Context.Game.IsDeveloperMode, "The game list is fed from this object");
+                Assert.AreEqual("[DEV MODE] Verification fixture", table.Context.Game.Name);
 
                 var frames = host.ReadFrames();
                 Assert.AreEqual((byte)TableVerification.Developer, frames.Single(x => x.Id == VerificationModeId).Reader.ReadByte());

@@ -223,6 +223,11 @@ namespace Octgn.Server
             state.Verification = hostFingerprint.DevMode ? TableVerification.Developer : TableVerification.Host;
             state.TableFingerprint = hostFingerprint.Value;
 
+            // The table is broadcast from this object, so this is what puts developer mode in the game list.
+            if (state.Verification == TableVerification.Developer) {
+                _context.Game.MarkDeveloperMode();
+            }
+
             Log.Info($"{_context.Game.GameName}: Table verification is {state.Verification}, table fingerprint is '{state.TableFingerprint}'.");
         }
 
