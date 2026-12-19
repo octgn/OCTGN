@@ -1,0 +1,125 @@
+using System;
+using System.IO;
+using System.Text;
+using NUnit.Framework;
+using Octgn.Library.Verification;
+using Octgn.Scripting;
+
+namespace Octgn.Test.OctgnApp.Scripting
+{
+    [TestFixture, NonParallelizable]
+    public class PythonFileSourceTests
+    {
+        private string _gameDirectory;
+
+        [SetUp]
+        public void SetUp() {
+            GameSnapshot.Install(null);
+            _gameDirectory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "python-file-source-tests", Guid.NewGuid().ToString());
+            Write("definition.xml", "<game/>");
+            Write("Scripts/actions.py", "import helper\n");
+            Write("Scripts/helper.py", "x = 1\n");
+        }
+
+        [TearDown]
+        public void TearDown() {
+            GameSnapshot.Install(null);
+            try {
+                Directory.Delete(_gameDirectory, true);
+            } catch (IOException) {
+            }
+        }
+
+        private string Write(string relativePath, string content) {
+            var path = Path.Combine(_gameDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, content);
+            return path;
+        }
+
+        private static string LibraryFile(string name) {
+            return Path.Combine(PythonFileSource.LibraryDirectory, name);
+        }
+
+        [TestCase("abc.py")]
+        [TestCase("bisect.py")]
+        [TestCase("collections.py")]
+        [TestCase("heapq.py")]
+        [TestCase("keyword.py")]
+        [TestCase("_abcoll.py")]
+        public void LibraryModules_AreBuiltIn(string name) {
+            Assert.AreEqual(PythonFileOrigin.BuiltIn, PythonFileSource.Locate(LibraryFile(name)));
+            Assert.Greater(PythonFileSource.Read(LibraryFile(name)).Length, 0);
+        }
+
+        [Test]
+        public void LibraryModules_MatchTheFilesTheyWereBuiltFrom() {
+            // The build copies the library next to the tests. The built-in copy must be the same file.
+            var onDisk = LibraryFile("collections.py");
+            Assume.That(File.Exists(onDisk), "The library folder was not copied next to the tests.");
+
+            CollectionAssert.AreEqual(File.ReadAllBytes(onDisk), PythonFileSource.Read(onDisk));
+        }
+
+        [Test]
+        public void LibraryFolder_HasNoModulesBeyondTheBuiltInOnes() {
+            Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(LibraryFile("dropped_in.py")));
+            Assert.Throws<FileNotFoundException>(() => PythonFileSource.Read(LibraryFile("dropped_in.py")));
+        }
+
+        [Test]
+        public void WithASnapshot_GameScriptsComeFromTheSnapshot() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var helper = Path.Combine(_gameDirectory, "Scripts", "helper.py");
+
+            File.WriteAllText(helper, "x = 'tampered'\n");
+
+            Assert.AreEqual(PythonFileOrigin.Snapshot, PythonFileSource.Locate(helper));
+            Assert.AreEqual("x = 1\n", Encoding.ASCII.GetString(PythonFileSource.Read(helper)));
+        }
+
+        [Test]
+        public void WithASnapshot_ScriptsAddedLaterDoNotExist() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            var late = Write("Scripts/late.py", "x = 1\n");
+
+            Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(late));
+            Assert.Throws<FileNotFoundException>(() => PythonFileSource.Read(late));
+        }
+
+        [Test]
+        public void WithASnapshot_ScriptsOutsideTheGameDoNotExist() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            var outside = Path.Combine(TestContext.CurrentContext.WorkDirectory, "python-file-source-tests", "outside.py");
+            File.WriteAllText(outside, "x = 1\n");
+            try {
+                Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(outside));
+            } finally {
+                File.Delete(outside);
+            }
+        }
+
+        [Test]
+        public void WithNoSnapshot_GameScriptsComeFromDisk() {
+            var helper = Path.Combine(_gameDirectory, "Scripts", "helper.py");
+            File.WriteAllText(helper, "x = 'edited by a game developer'\n");
+
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(helper));
+            Assert.AreEqual("x = 'edited by a game developer'\n", Encoding.ASCII.GetString(PythonFileSource.Read(helper)));
+
+            // The library is built in all the same.
+            Assert.AreEqual(PythonFileOrigin.BuiltIn, PythonFileSource.Locate(LibraryFile("collections.py")));
+        }
+
+        [Test]
+        public void FilesThatAreNotPython_AreLeftAlone() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(_gameDirectory, "data.json")));
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(_gameDirectory, "definition.xml")));
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(null));
+        }
+    }
+}

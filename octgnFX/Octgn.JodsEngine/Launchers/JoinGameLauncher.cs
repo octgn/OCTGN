@@ -11,6 +11,10 @@ using System.Collections.Generic;
 using Octgn.Windows;
 using Octgn.Library.Exceptions;
 using System.Windows.Threading;
+using System.Diagnostics;
+using System.IO;
+using Octgn.Library;
+using Octgn.Library.Verification;
 
 namespace Octgn.Launchers
 {
@@ -55,6 +59,9 @@ namespace Octgn.Launchers
                     Program.CurrentOnlineGameName = hostedGame.Name;
                 }
 
+                loadingView.UpdateStatus("Verifying game files");
+                await Task.Run(() => TakeGameSnapshot(hostedGame.GameId));
+
                 loadingView.UpdateStatus("Loading game");
                 var gm = GameManager.Get();
 
@@ -95,6 +102,29 @@ namespace Octgn.Launchers
 
                 throw new UserMessageException(UserMessageExceptionMode.Blocking, msg, e);
             }
+        }
+
+        /// <summary>
+        /// Hashes the game's files, and makes this process load them from the hashed copy from
+        /// here on. This has to run before anything reads the game, so that what gets loaded is
+        /// what was hashed. Developer mode keeps reading the files as they are, so that a game
+        /// developer can edit and reload them.
+        /// </summary>
+        private void TakeGameSnapshot(Guid gameId) {
+            GameSnapshot.Install(null);
+
+            if (CommandLineHandler.Instance.DevMode) return;
+
+            var gameDirectory = Path.Combine(Config.Instance.Paths.DatabasePath, gameId.ToString());
+
+            // A game that is not installed is reported by the caller.
+            if (!Directory.Exists(gameDirectory)) return;
+
+            var timer = Stopwatch.StartNew();
+            var snapshot = GameSnapshot.Capture(gameDirectory);
+            GameSnapshot.Install(snapshot);
+
+            Log.Info($"Game {gameId} has hash {snapshot.Hash}, from {snapshot.Manifest.Count} files in {timer.ElapsedMilliseconds}ms");
         }
 
         private async Task<IClient> Connect(string host, int port) {
