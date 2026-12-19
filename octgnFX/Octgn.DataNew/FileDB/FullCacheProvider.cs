@@ -13,9 +13,39 @@
         internal static ILog Log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         internal Dictionary<string, CacheObject> Cache { get; set; }
         internal readonly object CacheLocker = new object();
+        private bool _watchFiles = true;
         public FullCacheProvider()
         {
             Cache = new Dictionary<string, CacheObject>();
+        }
+
+        /// <summary>
+        /// Whether a cached object is dropped when its file changes, so that the next query
+        /// reads the file again.
+        /// </summary>
+        public bool WatchesFiles
+        {
+            get
+            {
+                lock (CacheLocker)
+                    return _watchFiles;
+            }
+        }
+
+        /// <summary>
+        /// Keeps every cached object, and every object cached from here on, whatever happens
+        /// to its file. See <see cref="FileDbConfiguration.KeepLoadedData"/>.
+        /// </summary>
+        public void StopWatchingFiles()
+        {
+            lock (CacheLocker)
+            {
+                _watchFiles = false;
+                foreach (var cached in Cache.Values)
+                {
+                    cached.StopWatching();
+                }
+            }
         }
 
         public bool ObjectExistsFromPath(string path)
@@ -43,7 +73,7 @@
                     Cache[path].Dispose();
                     Cache.Remove(path);
                 }
-                Cache.Add(path,new CacheObject(this,path,obj));
+                Cache.Add(path,new CacheObject(this,path,obj,_watchFiles));
             }
         }
         public void InvalidatePath(string path)
@@ -78,12 +108,13 @@
         internal FileSystemWatcher Watcher { get; set; }
         internal ICacheProvider Provider { get; set; }
         internal bool Disposed;
-        public CacheObject(ICacheProvider provider, string path, object obj)
+        public CacheObject(ICacheProvider provider, string path, object obj, bool watchFile = true)
         {
             var fi = new FileInfo(path);
             Provider = provider;
             Path = path;
             Object = obj;
+            if (!watchFile) return;
             Watcher = new FileSystemWatcher(fi.Directory.FullName,fi.Name);
             Watcher.NotifyFilter =  NotifyFilters.LastWrite | NotifyFilters.Size
                                    | NotifyFilters.FileName | NotifyFilters.DirectoryName ;
@@ -95,28 +126,47 @@
 
         private void WatcherOnRenamed(object sender, RenamedEventArgs renamedEventArgs)
         {
-            Provider.InvalidatePath(Path);
+            InvalidateIfWatching();
         }
 
         private void WatcherOnDeleted(object sender, FileSystemEventArgs fileSystemEventArgs)
         {
-            Provider.InvalidatePath(Path);
+            InvalidateIfWatching();
         }
 
         private void WatcherOnChanged(object sender, FileSystemEventArgs fileSystemEventArgs)
         {
-            Provider.InvalidatePath(Path);
+            InvalidateIfWatching();
+        }
+
+        private void InvalidateIfWatching()
+        {
+            // An event can still arrive just after the watching stopped.
+            var path = Path;
+            if (Watcher == null || path == null) return;
+            Provider.InvalidatePath(path);
+        }
+
+        /// <summary>
+        /// Keeps the object whatever happens to its file from here on.
+        /// </summary>
+        internal void StopWatching()
+        {
+            var watcher = Watcher;
+            if (watcher == null) return;
+            Watcher = null;
+            watcher.EnableRaisingEvents = false;
+            watcher.Changed -= this.WatcherOnChanged;
+            watcher.Deleted -= this.WatcherOnDeleted;
+            watcher.Renamed -= this.WatcherOnRenamed;
+            watcher.Dispose();
         }
 
         public void Dispose()
         {
             if (Disposed) return;
-            Watcher.EnableRaisingEvents = false;
-            Watcher.Changed -= this.WatcherOnChanged;
-            Watcher.Deleted -= this.WatcherOnDeleted;
-            Watcher.Renamed -= this.WatcherOnRenamed;
+            StopWatching();
             Disposed = true;
-            Watcher.Dispose();
             Object = null;
             Path = null;
         }

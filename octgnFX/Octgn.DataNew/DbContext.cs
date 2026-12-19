@@ -127,7 +127,13 @@ namespace Octgn.DataNew
             throw new NotImplementedException();
         }
 
+        public void KeepLoadedData() {
+            Db.Config.KeepLoadedData();
+        }
+
         public void Invalidate(Game game) {
+            // The game's files are about to change, or just did.
+            Db.Config.ForgetSearchIndex();
             var g = Games.FirstOrDefault(x => x.Id == game.Id);
             if (g == null) return;
             foreach (var s in Sets.Where(x => x.GameId == g.Id).ToArray()) {

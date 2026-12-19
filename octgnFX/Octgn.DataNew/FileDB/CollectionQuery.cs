@@ -35,7 +35,7 @@
             {
                 if (d.IsSteril == false)
                 {
-                    this.Index.Add(d.Key, d.CreateSearchIndex());
+                    this.Index.Add(d.Key, d.Config.SearchIndex(d));
                     //this.Index.Add(d.Key, new DirectoryInfo[0]);
                 }
             }
