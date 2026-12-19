@@ -1,5 +1,5 @@
 Fixed default markers having no count and can't drag off card
-Games at a table now run from a hashed copy of their scripts, definition and card data, taken when the table opens (first step of script validation)
+Games at a table now run from a verified copy of their scripts, definition and card data, taken when the table opens (first step of script validation)
 Players' game files are now compared when they join a table: a warning and a mark show who differs from the host's copy, developer mode tables are clearly marked, and a developer mode client can only join a developer mode table
 Developer mode tables are now marked [DEV MODE] in the game list
 On the official servers, tables of a published game are now checked against the published package: a player whose game files differ from it is not let in

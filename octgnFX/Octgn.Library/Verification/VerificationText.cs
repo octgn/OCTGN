@@ -5,6 +5,7 @@ namespace Octgn.Library.Verification
     /// with a longer explanation for each player whose files can't be vouched for.
     /// </summary>
     /// <remarks>
+    /// Players read this, so it speaks of game files and versions, never of hashes or fingerprints.
     /// The wording always says what a player was compared with. When the comparison is with the
     /// host's copy, a difference doesn't show whose copy was changed, and the text says so.
     /// </remarks>
@@ -19,7 +20,7 @@ namespace Octgn.Library.Verification
                     return "DEVELOPER MODE TABLE. The host is running OCTGN in developer mode. "
                         + "Game files are not verified at this table, and its scripts can be changed while you play.";
                 case TableVerification.Host:
-                    return "There is no published hash data to verify this game with, so each player's game files are compared with the host's copy instead. "
+                    return "This game can't be checked against a published version, so each player's game files are compared with the host's copy instead. "
                         + "A difference is shown next to the player. It can't show whose copy was changed, the player's or the host's.";
                 case TableVerification.Published:
                     return "Every player's game files are checked against the published version of this game.";
@@ -79,7 +80,7 @@ namespace Octgn.Library.Verification
             }
 
             return whose + " game files are not the same as the host's copy. "
-                + "This was compared with the host's files, not with a published hash, so it doesn't show whose copy was changed.";
+                + "This was compared with the host's files, not with a published version of the game, so it doesn't show whose copy was changed.";
         }
     }
 }

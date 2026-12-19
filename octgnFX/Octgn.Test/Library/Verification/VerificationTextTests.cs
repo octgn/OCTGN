@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using NUnit.Framework;
 using Octgn.Library.Verification;
 
@@ -17,11 +20,11 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void TableNotice_HostComparison_SaysThereIsNoPublishedHashAndWhatIsComparedInstead()
+        public void TableNotice_HostComparison_SaysThereIsNoPublishedVersionToCheckAndWhatIsComparedInstead()
         {
             var notice = VerificationText.TableNotice(TableVerification.Host);
 
-            StringAssert.Contains("no published hash data", notice);
+            StringAssert.Contains("can't be checked against a published version", notice);
             StringAssert.Contains("host's copy", notice);
             StringAssert.Contains("can't show whose copy was changed", notice);
         }
@@ -63,7 +66,7 @@ namespace Octgn.Test.Library.Verification
             var detail = VerificationText.PlayerDetail(TableVerification.Host, Table, Other, false, false, "Ann", false);
             StringAssert.StartsWith("Ann's game files", detail);
             StringAssert.Contains("the host's copy", detail);
-            StringAssert.Contains("not with a published hash", detail);
+            StringAssert.Contains("not with a published version of the game", detail);
             StringAssert.Contains("doesn't show whose copy was changed", detail);
         }
 
@@ -114,6 +117,34 @@ namespace Octgn.Test.Library.Verification
         public void DeveloperTable_NormalPlayers_AreNotCompared()
         {
             Assert.IsNull(VerificationText.PlayerBadge(TableVerification.Developer, Table, Other, false, false));
+        }
+
+        [Test]
+        public void NothingPlayersRead_MentionsHashesOrFingerprints()
+        {
+            var texts = new List<string>();
+            foreach (TableVerification mode in Enum.GetValues(typeof(TableVerification)))
+            {
+                texts.Add(VerificationText.TableNotice(mode));
+                foreach (var player in new[] { Table, Other, string.Empty })
+                foreach (var devMode in new[] { false, true })
+                foreach (var isHost in new[] { false, true })
+                foreach (var isLocal in new[] { false, true })
+                {
+                    texts.Add(VerificationText.PlayerBadge(mode, Table, player, devMode, isHost));
+                    texts.Add(VerificationText.PlayerDetail(mode, Table, player, devMode, isHost, "Ann", isLocal));
+                }
+            }
+
+            var language = Octgn.Library.Localization.L.D;
+            texts.Add(language.ServerMessage__NoGameFingerprint);
+            texts.Add(language.ServerMessage__DeveloperModeNotAllowed);
+
+            foreach (var text in texts.Where(x => x != null))
+            {
+                StringAssert.DoesNotContain("hash", text.ToLowerInvariant());
+                StringAssert.DoesNotContain("fingerprint", text.ToLowerInvariant());
+            }
         }
 
         [Test]
