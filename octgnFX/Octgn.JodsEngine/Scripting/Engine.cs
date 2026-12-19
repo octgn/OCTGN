@@ -26,6 +26,7 @@ using Octgn.Core.DataExtensionMethods;
 using log4net;
 using Octgn.Library.Scripting;
 using Octgn.Library;
+using Octgn.Library.Verification;
 
 namespace Octgn.Scripting
 {
@@ -84,11 +85,11 @@ namespace Octgn.Scripting
         {
             Log.DebugFormat("Creating scripting engine: forTesting={0}", testing);
             //AppDomain sandbox = CreateSandbox(testing);
-            _engine = Python.CreateEngine();
+            _engine = CreatePythonEngine();
             //_engine.SetTrace(OnTraceback);
             _outputWriter = new StreamWriter(_outputStream);
             _engine.Runtime.IO.SetOutput(_outputStream, _outputWriter);
-            _engine.SetSearchPaths(new[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"Scripting\Lib") });
+            _engine.SetSearchPaths(new[] { PythonFileSource.LibraryDirectory });
 
             var workingDirectory = Directory.GetCurrentDirectory();
             Log.DebugFormat("Setting working directory: {0}", workingDirectory);
@@ -131,7 +132,8 @@ namespace Octgn.Scripting
                 try
                 {
                     Log.DebugFormat("Loading Script {0}", script.Path);
-                    var str = File.ReadAllText(script.Path);
+                    // The hashed copy of the script when the game was verified, the file otherwise.
+                    var str = GameSnapshot.ReadAllText(script.Path);
                     str = ConvertWinforms(str);
                     var src = _engine.CreateScriptSourceFromString(str, script.Path);
                     //var src = _engine.CreateScriptSourceFromFile(script.Path);
@@ -150,6 +152,17 @@ namespace Octgn.Scripting
                 }
             }
             Log.Debug("Scripts Loaded.");
+        }
+
+        /// <summary>
+        /// Creates the Python engine with a host that decides which Python files an import can
+        /// see. See <see cref="PythonFileSource"/>.
+        /// </summary>
+        private static ScriptEngine CreatePythonEngine()
+        {
+            var setup = Python.CreateRuntimeSetup(null);
+            setup.HostType = typeof(VerifiedScriptHost);
+            return Python.GetEngine(new ScriptRuntime(setup));
         }
 
         public TracebackDelegate OnTraceback(TraceBackFrame frame, string result, object payload)

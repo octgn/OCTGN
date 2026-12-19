@@ -1,0 +1,192 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+namespace Octgn.Library.Verification
+{
+    /// <summary>
+    /// The game files as they were when the game was hashed. Once a snapshot is installed,
+    /// everything that loads a file the game hash covers gets the hashed content, so what
+    /// runs is what was hashed, whatever happens to the files on disk afterwards.
+    /// </summary>
+    /// <remarks>
+    /// Scripts and the game definition are kept in memory. Card data is too large for that,
+    /// so it is read again when it is needed and refused if it no longer matches its hash.
+    /// </remarks>
+    public sealed class GameSnapshot
+    {
+        private static volatile GameSnapshot _current;
+
+        private readonly string _root;
+        private readonly Dictionary<string, byte[]> _content;
+
+        private GameSnapshot(string root, GameManifest manifest, Dictionary<string, byte[]> content) {
+            _root = root;
+            Manifest = manifest;
+            _content = content;
+        }
+
+        /// <summary>
+        /// The snapshot every loader in this process reads through, or null to read files as they are.
+        /// </summary>
+        public static GameSnapshot Current => _current;
+
+        /// <summary>
+        /// Makes every loader in this process read the covered files of one game through
+        /// <paramref name="snapshot"/>. Pass null to go back to reading files as they are.
+        /// </summary>
+        public static void Install(GameSnapshot snapshot) {
+            _current = snapshot;
+        }
+
+        /// <summary>
+        /// The game folder the snapshot was taken of.
+        /// </summary>
+        public string GameDirectory => _root.TrimEnd(Path.DirectorySeparatorChar);
+
+        public GameManifest Manifest { get; }
+
+        /// <summary>
+        /// The game hash. See <see cref="GameManifest"/>.
+        /// </summary>
+        public string Hash => Manifest.Hash;
+
+        /// <summary>
+        /// Reads and hashes every file of the game folder that the game hash covers.
+        /// </summary>
+        public static GameSnapshot Capture(string gameDirectory) {
+            if (gameDirectory == null) throw new ArgumentNullException(nameof(gameDirectory));
+
+            var root = WithTrailingSeparator(Path.GetFullPath(gameDirectory));
+            if (!Directory.Exists(root)) throw new DirectoryNotFoundException($"Game folder '{gameDirectory}' does not exist.");
+
+            var hashes = new List<KeyValuePair<string, string>>();
+            var content = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+
+            foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) {
+                var path = GameManifest.CanonicalPath(file.Substring(root.Length));
+                if (!GameManifest.IsCovered(path)) continue;
+
+                if (GameManifest.IsKeptInMemory(path)) {
+                    var bytes = File.ReadAllBytes(file);
+                    content[path] = bytes;
+                    hashes.Add(new KeyValuePair<string, string>(path, GameManifest.HashBytes(bytes)));
+                } else {
+                    using (var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                        hashes.Add(new KeyValuePair<string, string>(path, GameManifest.HashStream(stream)));
+                    }
+                }
+            }
+
+            return new GameSnapshot(root, GameManifest.Create(hashes), content);
+        }
+
+        /// <summary>
+        /// Whether the snapshot answers for this file: it is in the game folder, and it is of
+        /// a kind the game hash covers. That is true for a file that did not exist when the
+        /// snapshot was taken too. Such a file does not exist as far as the game goes.
+        /// </summary>
+        public bool Covers(string path) {
+            string canonicalPath;
+            return TryGetCanonicalPath(path, out canonicalPath);
+        }
+
+        /// <summary>
+        /// Whether the file was there when the snapshot was taken.
+        /// </summary>
+        public bool Contains(string path) {
+            string canonicalPath;
+            return TryGetCanonicalPath(path, out canonicalPath) && Manifest.Contains(canonicalPath);
+        }
+
+        /// <summary>
+        /// The hashed content of a file that the snapshot <see cref="Covers"/>.
+        /// </summary>
+        /// <exception cref="FileNotFoundException">The file was not there when the snapshot was taken.</exception>
+        /// <exception cref="InvalidDataException">The file changed since the snapshot was taken.</exception>
+        public byte[] Read(string path) {
+            string canonicalPath;
+            if (!TryGetCanonicalPath(path, out canonicalPath))
+                throw new ArgumentException($"'{path}' is not a file the game hash covers.", nameof(path));
+
+            string expectedHash;
+            if (!Manifest.TryGetFileHash(canonicalPath, out expectedHash))
+                throw new FileNotFoundException("The file was added to the game after the game was verified.", path);
+
+            byte[] bytes;
+            if (_content.TryGetValue(canonicalPath, out bytes)) return bytes;
+
+            try {
+                bytes = File.ReadAllBytes(path);
+            } catch (FileNotFoundException ex) {
+                throw new InvalidDataException($"'{path}' was removed after the game was verified.", ex);
+            } catch (DirectoryNotFoundException ex) {
+                throw new InvalidDataException($"'{path}' was removed after the game was verified.", ex);
+            }
+
+            if (GameManifest.HashBytes(bytes) != expectedHash)
+                throw new InvalidDataException($"'{path}' changed after the game was verified.");
+
+            return bytes;
+        }
+
+        /// <summary>
+        /// The bytes of a file: the hashed content if the installed snapshot covers the file,
+        /// and the file as it is on disk otherwise.
+        /// </summary>
+        public static byte[] ReadAllBytes(string path) {
+            var snapshot = _current;
+            if (snapshot != null && snapshot.Covers(path)) return snapshot.Read(path);
+
+            return File.ReadAllBytes(path);
+        }
+
+        /// <summary>
+        /// Like <see cref="File.ReadAllText(string)"/>, over <see cref="ReadAllBytes"/>.
+        /// </summary>
+        public static string ReadAllText(string path) {
+            var snapshot = _current;
+            if (snapshot == null || !snapshot.Covers(path)) return File.ReadAllText(path);
+
+            using (var reader = new StreamReader(new MemoryStream(snapshot.Read(path), false), Encoding.UTF8, true)) {
+                return reader.ReadToEnd();
+            }
+        }
+
+        /// <summary>
+        /// A read-only stream over <see cref="ReadAllBytes"/>.
+        /// </summary>
+        public static Stream OpenRead(string path) {
+            var snapshot = _current;
+            if (snapshot != null && snapshot.Covers(path)) return new MemoryStream(snapshot.Read(path), false);
+
+            return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        }
+
+        private bool TryGetCanonicalPath(string path, out string canonicalPath) {
+            canonicalPath = null;
+            if (string.IsNullOrEmpty(path)) return false;
+
+            string fullPath;
+            try {
+                fullPath = Path.GetFullPath(path);
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) {
+                return false;
+            }
+
+            if (!fullPath.StartsWith(_root, StringComparison.OrdinalIgnoreCase)) return false;
+
+            var relative = GameManifest.CanonicalPath(fullPath.Substring(_root.Length));
+            if (!GameManifest.IsCovered(relative)) return false;
+
+            canonicalPath = relative;
+            return true;
+        }
+
+        private static string WithTrailingSeparator(string directory) {
+            var trimmed = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return trimmed + Path.DirectorySeparatorChar;
+        }
+    }
+}

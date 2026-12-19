@@ -84,5 +84,6 @@ namespace Octgn.Networking
 		void GrantPileViewPermission(Player owner, Group group, Player requester, bool granted, bool permanent, string viewType, int cardCount);
 		void Shake(Player player, Card card);
 		void GroupProtectionReq(Group group, string state);
+		void GameFingerprint(string format, string hash, bool devMode);
 	}
 }

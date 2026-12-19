@@ -982,6 +982,23 @@ namespace Octgn.Networking
 					handler.GroupProtection(arg0, arg1, arg2);
 					break;
 				}
+				case 112:
+				{
+					var arg0 = reader.ReadByte();
+					var arg1 = reader.ReadString();
+					Log.Debug($"OCTGN IN: VerificationMode");
+					handler.VerificationMode(arg0, arg1);
+					break;
+				}
+				case 113:
+				{
+					var arg0 = reader.ReadByte();
+					var arg1 = reader.ReadString();
+					var arg2 = reader.ReadBoolean();
+					Log.Debug($"OCTGN IN: PlayerFingerprint");
+					handler.PlayerFingerprint(arg0, arg1, arg2);
+					break;
+				}
 		  default:
 			  Debug.WriteLine("[Client Parser] Unknown message (id =" + method + ")");
 				break;

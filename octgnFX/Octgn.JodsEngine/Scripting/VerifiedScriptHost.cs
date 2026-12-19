@@ -1,0 +1,184 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+
+using Microsoft.Scripting;
+using Microsoft.Scripting.Hosting;
+
+using Octgn.Library.Verification;
+
+namespace Octgn.Scripting
+{
+    /// <summary>
+    /// The host of the Python runtime that game scripts run in. It makes every Python file
+    /// that an <c>import</c> looks for go through <see cref="PythonFileSource"/>.
+    /// </summary>
+    public sealed class VerifiedScriptHost : ScriptHost
+    {
+        private static readonly VerifiedPlatformAdaptationLayer Pal = new VerifiedPlatformAdaptationLayer();
+
+        public override PlatformAdaptationLayer PlatformAdaptationLayer => Pal;
+    }
+
+    /// <summary>
+    /// File access for the Python runtime. Python files go through <see cref="PythonFileSource"/>.
+    /// Every other file is left alone, so scripts can still read and write their own data.
+    /// </summary>
+    [Serializable]
+    public sealed class VerifiedPlatformAdaptationLayer : PlatformAdaptationLayer
+    {
+        public override bool FileExists(string path) {
+            switch (PythonFileSource.Locate(path)) {
+                case PythonFileOrigin.BuiltIn:
+                case PythonFileOrigin.Snapshot:
+                    return true;
+                case PythonFileOrigin.Missing:
+                    return false;
+                default:
+                    return base.FileExists(path);
+            }
+        }
+
+        public override Stream OpenInputFileStream(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize) {
+            return OpenVerified(path, mode, access)
+                ?? base.OpenInputFileStream(path, mode, access, share, bufferSize);
+        }
+
+        public override Stream OpenFileStream(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize) {
+            return OpenVerified(path, mode, access)
+                ?? base.OpenFileStream(path, mode, access, share, bufferSize);
+        }
+
+        /// <summary>
+        /// The verified content of a Python file that is opened for reading, or null if the
+        /// file is to be opened from disk as usual.
+        /// </summary>
+        private static Stream OpenVerified(string path, FileMode mode, FileAccess access) {
+            if (mode != FileMode.Open || access != FileAccess.Read) return null;
+
+            switch (PythonFileSource.Locate(path)) {
+                case PythonFileOrigin.BuiltIn:
+                case PythonFileOrigin.Snapshot:
+                    return new MemoryStream(PythonFileSource.Read(path), false);
+                case PythonFileOrigin.Missing:
+                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the verified game.", path);
+                default:
+                    return null;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where the content of a Python file comes from. See <see cref="PythonFileSource"/>.
+    /// </summary>
+    public enum PythonFileOrigin
+    {
+        /// <summary>The file is read from disk as it is. Also the answer for any file that is not Python.</summary>
+        Disk,
+        /// <summary>One of OCTGN's own library modules, built into the OCTGN assembly.</summary>
+        BuiltIn,
+        /// <summary>A file of the game, from the installed <see cref="GameSnapshot"/>.</summary>
+        Snapshot,
+        /// <summary>The file does not exist as far as scripts go, whatever is on disk.</summary>
+        Missing
+    }
+
+    /// <summary>
+    /// Decides which Python files game scripts can import, and where their content comes from.
+    ///  - OCTGN's own library modules come from inside the OCTGN assembly, never from disk.
+    ///  - While a <see cref="GameSnapshot"/> is installed, Python files in the game folder come
+    ///    from the snapshot, and a Python file anywhere else does not exist.
+    ///  - With no snapshot installed, as in developer mode, other Python files are read from disk.
+    /// </summary>
+    public static class PythonFileSource
+    {
+        private const string LibraryResourcePrefix = "PyLib_";
+
+        private static readonly Lazy<Dictionary<string, byte[]>> LibraryModules
+            = new Lazy<Dictionary<string, byte[]>>(LoadLibraryModules);
+
+        /// <summary>
+        /// The folder that OCTGN's own Python library modules appear to be in. It goes on the
+        /// import path. Nothing is read from it.
+        /// </summary>
+        public static string LibraryDirectory
+            => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Scripting", "Lib");
+
+        public static PythonFileOrigin Locate(string path) {
+            if (path == null || !path.EndsWith(".py", StringComparison.OrdinalIgnoreCase)) return PythonFileOrigin.Disk;
+
+            string moduleFile;
+            if (TryGetLibraryModuleFile(path, out moduleFile)) {
+                // Everything in the library folder is answered from the built-in modules.
+                // A module that is not built in does not exist, whatever the folder holds on disk.
+                return LibraryModules.Value.ContainsKey(moduleFile) ? PythonFileOrigin.BuiltIn : PythonFileOrigin.Missing;
+            }
+
+            var snapshot = GameSnapshot.Current;
+            if (snapshot == null) return PythonFileOrigin.Disk;
+
+            return snapshot.Contains(path) ? PythonFileOrigin.Snapshot : PythonFileOrigin.Missing;
+        }
+
+        /// <summary>
+        /// The content of a Python file, from wherever <see cref="Locate"/> says it comes from.
+        /// </summary>
+        public static byte[] Read(string path) {
+            switch (Locate(path)) {
+                case PythonFileOrigin.BuiltIn:
+                    string moduleFile;
+                    TryGetLibraryModuleFile(path, out moduleFile);
+                    return LibraryModules.Value[moduleFile];
+                case PythonFileOrigin.Snapshot:
+                    return GameSnapshot.Current.Read(path);
+                case PythonFileOrigin.Missing:
+                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the verified game.", path);
+                default:
+                    return File.ReadAllBytes(path);
+            }
+        }
+
+        /// <summary>
+        /// Whether the path is directly inside the library folder, and the file name if it is.
+        /// </summary>
+        private static bool TryGetLibraryModuleFile(string path, out string moduleFile) {
+            moduleFile = null;
+
+            string fullPath;
+            try {
+                fullPath = Path.GetFullPath(path);
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) {
+                return false;
+            }
+
+            var directory = Path.GetDirectoryName(fullPath);
+            if (!string.Equals(directory, Path.GetFullPath(LibraryDirectory), StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            moduleFile = Path.GetFileName(fullPath);
+            return true;
+        }
+
+        /// <summary>
+        /// The library modules built into OCTGN, by file name. They are the PyLib_ entries of Resources.resx.
+        /// </summary>
+        private static Dictionary<string, byte[]> LoadLibraryModules() {
+            var modules = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+
+            var resources = Properties.Resources.ResourceManager.GetResourceSet(CultureInfo.InvariantCulture, true, false);
+            if (resources == null) return modules;
+
+            foreach (DictionaryEntry resource in resources) {
+                var name = resource.Key as string;
+                var content = resource.Value as byte[];
+                if (name == null || content == null) continue;
+                if (!name.StartsWith(LibraryResourcePrefix, StringComparison.Ordinal)) continue;
+
+                modules[name.Substring(LibraryResourcePrefix.Length) + ".py"] = content;
+            }
+            return modules;
+        }
+    }
+}

@@ -221,7 +221,8 @@ namespace Octgn.Tabs.Play
             this.Id = game.Id;
             this.GameId = game.GameId;
             this.GameVersion = Version.Parse(game.GameVersion);
-            this.Name = game.Name;
+            // A developer mode table says so in its name, whichever way the list reached us.
+            this.Name = game.IsDeveloperMode ? HostedGame.TagDeveloperMode(game.Name) : game.Name;
             this.UserName = game.HostUser.DisplayName;
             this.UserId = game.HostUser.Id;
             this.Port = game.Port;
@@ -290,6 +291,9 @@ namespace Octgn.Tabs.Play
             if (newer != null)
             {
                 Status = newer.Status;
+                // A table becomes a developer mode table when its first player arrives,
+                // which is after it first shows up in the list.
+                Name = newer.Name;
             }
             this.CanPlay = game != null;
 

@@ -1,4 +1,5 @@
 ﻿using Octgn.Data;
+using Octgn.Library.Verification;
 using Octgn.Online.Hosting;
 using System;
 using System.Collections.Generic;
@@ -16,6 +17,16 @@ namespace Octgn.Server
         public int IsMuted { get; set; }
 
         public byte LastPlayerId { get; set; }
+
+        /// <summary>
+        /// How the players' game files are verified at this table. It is fixed when the host joins.
+        /// </summary>
+        public TableVerification Verification { get; set; } = TableVerification.Unknown;
+
+        /// <summary>
+        /// The fingerprint every player is compared with. See <see cref="ClientFingerprint.Value"/>.
+        /// </summary>
+        public string TableFingerprint { get; set; } = string.Empty;
 
         public GameSettings Settings { get; set; } = new GameSettings();
 

@@ -112,6 +112,45 @@ namespace Octgn.Online.Hosting
         [DataMember]
         public HostedGameSource Source { get; set; }
 
+        /// <summary>
+        /// The words put in front of the name of a developer mode table, so that the game list
+        /// shows them wherever the table is listed, in any version of OCTGN.
+        /// </summary>
+        public const string DeveloperModeTag = "[DEV MODE]";
+
+        // An explicit field, so that a table broadcast by an older server, which doesn't have it, can still be read.
+        [OptionalField]
+        private bool _isDeveloperMode;
+
+        /// <summary>
+        /// True when the host of the table runs in developer mode: game files are not verified
+        /// there, and its scripts can be changed while the game is played. The game server sets it.
+        /// </summary>
+        [DataMember]
+        public bool IsDeveloperMode {
+            get { return _isDeveloperMode; }
+            set { _isDeveloperMode = value; }
+        }
+
+        /// <summary>
+        /// Marks the table as a developer mode table, in the flag and in its name.
+        /// </summary>
+        public void MarkDeveloperMode() {
+            IsDeveloperMode = true;
+            Name = TagDeveloperMode(Name);
+        }
+
+        /// <summary>
+        /// Puts <see cref="DeveloperModeTag"/> in front of a table name, unless it is there already.
+        /// </summary>
+        public static string TagDeveloperMode(string name) {
+            name = name ?? string.Empty;
+
+            if (name.StartsWith(DeveloperModeTag, StringComparison.OrdinalIgnoreCase)) return name;
+
+            return DeveloperModeTag + " " + name;
+        }
+
         public HostedGame() {
 
         }
@@ -153,12 +192,13 @@ namespace Octgn.Online.Hosting
             Source = game.Source;
             DateCreated = game.DateCreated;
             DateStarted = game.DateStarted;
+            IsDeveloperMode = game.IsDeveloperMode;
             Password = includeSensitiveData ? game.Password : string.Empty;
             ProcessId = includeSensitiveData ? game.ProcessId : 0;
         }
 
         public override string ToString() {
-            return $"{nameof(HostedGame)}(Id: {Id}, HostAddress: {HostAddress}, Source: {Source}, Status: {Status}, HostUserId: {HostUser}, : '{Name}({GameId}) - {GameName}v{GameVersion}, OctgnV:{OctgnVersion}, Spec: {Spectators}, User Icon: {HostUserIconUrl}, Icon: {GameIconUrl}, Password: {HasPassword}, Created: {DateCreated}, Started: {DateStarted} ')";
+            return $"{nameof(HostedGame)}(Id: {Id}, HostAddress: {HostAddress}, Source: {Source}, Status: {Status}, HostUserId: {HostUser}, : '{Name}({GameId}) - {GameName}v{GameVersion}, OctgnV:{OctgnVersion}, Spec: {Spectators}, User Icon: {HostUserIconUrl}, Icon: {GameIconUrl}, Password: {HasPassword}, Created: {DateCreated}, Started: {DateStarted}, DevMode: {IsDeveloperMode} ')";
         }
 
         public void KillGame() {
