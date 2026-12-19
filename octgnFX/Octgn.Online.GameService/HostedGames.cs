@@ -11,6 +11,7 @@ using Octgn.Site.Api;
 using System.Threading.Tasks;
 using Octgn.Online.Hosting;
 using Octgn.Library;
+using Octgn.Library.Verification;
 using System.Collections.Generic;
 using System.IO;
 
@@ -40,6 +41,7 @@ namespace Octgn.Online.GameService
 
         public static void Start() {
             _gameListener.StartListening();
+            PublishedGames.WarmUp();
             _updateWebsiteTimer.Elapsed += UpdateWebsiteTimerOnElapsed;
             if (EnableUpdateTimer)
                 _updateWebsiteTimer.Start();
@@ -70,19 +72,28 @@ namespace Octgn.Online.GameService
             req.Id = Guid.NewGuid();
             req.HostAddress = AppConfig.Instance.HostName + ":" + _networkHelper.NextPort.ToString();
 
+            // Before the table starts, find out what the published copy of the game looks like,
+            // so that the game server can check every player against it.
+            var published = await PublishedGames.Lookup(req);
+
             var waitTask = _gameListener.WaitForGame(req.Id);
 
-            StartHostedGameProcess(req);
+            StartHostedGameProcess(req, published);
 
             await waitTask;
 
             return req.Id;
         }
 
-        private static void StartHostedGameProcess(HostedGame req) {
+        private static void StartHostedGameProcess(HostedGame req, PublishedGame published) {
             var broadcastPort = AppConfig.Instance.GameBroadcastPort;
 
             var args = HostedGameProcess.CreateArguments(req, broadcastPort, false);
+
+            var publishedArgument = published.ToArgument();
+            if (publishedArgument != null) {
+                args = args.Concat(new[] { "-published=" + publishedArgument }).ToArray();
+            }
 
             var argString = string.Join(Environment.NewLine, args);
 

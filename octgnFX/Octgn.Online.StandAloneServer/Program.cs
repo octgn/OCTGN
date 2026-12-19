@@ -10,9 +10,11 @@ using Octgn.Server;
 using System.Configuration;
 using Octgn.Communication;
 using Octgn.Library;
+using Octgn.Library.Verification;
 using Octgn.Utils;
 using System.Threading.Tasks;
 using Octgn.WindowsDesktopUtilities;
+using Config = Octgn.Server.Config;
 
 namespace Octgn.Online.StandAloneServer
 {
@@ -28,6 +30,7 @@ namespace Octgn.Online.StandAloneServer
         internal static ILog Log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         internal static int BroadcastPort = 21234;
         private static string ReadyPipe;
+        private static string PublishedArgument;
 
         private static Config _config;
         static void Main(string[] args) {
@@ -46,6 +49,15 @@ namespace Octgn.Online.StandAloneServer
                 _config.IsDebug = IsDebug;
                 _config.ApiKey = ConfigurationManager.AppSettings["SiteApiKey"];
                 _config.PlayerTimeoutSeconds = int.Parse(ConfigurationManager.AppSettings["PlayerTimeoutSeconds"]);
+
+                PublishedGame published;
+                if (PublishedGame.TryParseArgument(PublishedArgument, out published)) {
+                    _config.Published = published;
+                } else {
+                    // The table still opens. It says of itself that there is nothing published to check against.
+                    Log.Error($"The published game argument '{PublishedArgument}' can't be read. Players are compared with the host instead.");
+                }
+                Log.Info($"Published game: {_config.Published}");
 
                 Log.Info("Starting program");
                 using (var program = new Program()) {
@@ -143,6 +155,7 @@ namespace Octgn.Online.StandAloneServer
                 .Add("bind=", "Address to listen to, 0.0.0.0:12 for all on port 12", x => HostedGame.HostAddress = x)
                 .Add("broadcastport=", "Port it broadcasts on", x => BroadcastPort = int.Parse(x))
                 .Add("ready-pipe=", "Local startup response pipe", x => ReadyPipe = Guid.ParseExact(x, "N").ToString("N"))
+                .Add("published=", "From the hosting service: the fingerprint of the published game files, or 'unknown' when this version of the game isn't published", x => PublishedArgument = x)
                 .Add("spectators", "Allow spectators?", x => HostedGame.Spectators = true);
 
             try {

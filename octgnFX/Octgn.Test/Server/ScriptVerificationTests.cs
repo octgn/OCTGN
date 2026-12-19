@@ -214,6 +214,206 @@ namespace Octgn.Test.Server
             }
         }
 
+        private static PublishedGame Published(string hash)
+        {
+            PublishedGame published;
+            Assert.IsTrue(PublishedGame.TryParseArgument("1:" + hash, out published));
+            return published;
+        }
+
+        private static string NotThePublishedFiles
+        {
+            get { return string.Format(Octgn.Library.Localization.L.D.ServerMessage__NotThePublishedFiles_Format, "Verification fixture game", new Version("1.0")); }
+        }
+
+        [Test]
+        public void PublishedGame_HostWithThePublishedFiles_MakesAPublishedCheckTable()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Join(HashA);
+
+                Assert.IsTrue(host.Player.SaidHello);
+                Assert.AreEqual(TableVerification.Published, table.Context.State.Verification);
+                Assert.AreEqual("1:" + HashA, table.Context.State.TableFingerprint);
+                Assert.IsFalse(table.Context.Game.IsDeveloperMode);
+
+                var mode = host.ReadFrames().Single(x => x.Id == VerificationModeId);
+                Assert.AreEqual((byte)TableVerification.Published, mode.Reader.ReadByte());
+                Assert.AreEqual("1:" + HashA, mode.Reader.ReadString());
+            }
+        }
+
+        [Test]
+        public void PublishedGame_HostWithOtherFiles_IsRefused()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Connect();
+                host.Socket.Handler.GameFingerprint("1", HashB, false);
+                host.Hello();
+
+                Assert.IsFalse(host.Player.SaidHello, "The host is checked like everybody else");
+                Assert.AreEqual(TableVerification.Unknown, table.Context.State.Verification);
+
+                var kick = host.ReadFrames().Single();
+                Assert.AreEqual(KickId, kick.Id);
+                Assert.AreEqual(NotThePublishedFiles, kick.Reader.ReadString());
+                CollectionAssert.IsEmpty(table.Context.State.Players.KickedPlayers, "They can come back with the right files");
+            }
+        }
+
+        [Test]
+        public void PublishedGame_JoinerWithOtherFiles_IsRefused_AndNobodyElseHearsOfIt()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Join(HashA);
+                host.ReadFrames();
+
+                var joiner = table.Connect();
+                joiner.Socket.Handler.GameFingerprint("1", HashB, false);
+                joiner.Hello();
+
+                Assert.IsFalse(joiner.Player.SaidHello);
+                var kick = joiner.ReadFrames().Single();
+                Assert.AreEqual(KickId, kick.Id);
+                Assert.AreEqual(NotThePublishedFiles, kick.Reader.ReadString());
+
+                CollectionAssert.IsEmpty(host.ReadFrames());
+                Assert.AreEqual(1, table.Context.State.Players.Players.Count());
+                CollectionAssert.IsEmpty(table.Context.State.Players.KickedPlayers);
+            }
+        }
+
+        [Test]
+        public void PublishedGame_JoinerWithThePublishedFiles_IsLetIn()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                table.Join(HashA);
+
+                var joiner = table.Join(HashA);
+
+                Assert.IsTrue(joiner.Player.SaidHello);
+                Assert.AreEqual((byte)TableVerification.Published,
+                    joiner.ReadFrames().Single(x => x.Id == VerificationModeId).Reader.ReadByte());
+            }
+        }
+
+        [Test]
+        public void PublishedGame_ClientThatCouldNotHashItsFiles_IsRefused()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Connect();
+                host.Socket.Handler.GameFingerprint("1", string.Empty, false);
+                host.Hello();
+
+                Assert.IsFalse(host.Player.SaidHello);
+                Assert.AreEqual(KickId, host.ReadFrames().Single().Id);
+            }
+        }
+
+        [Test]
+        public void PublishedGame_SameHashInAnotherFormat_IsRefused()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Connect();
+                host.Socket.Handler.GameFingerprint("2", HashA, false);
+                host.Hello();
+
+                Assert.IsFalse(host.Player.SaidHello, "A hash only means something together with the rules it was made by");
+            }
+        }
+
+        [Test]
+        public void PublishedGame_HostInDeveloperMode_MakesADeveloperTable_WhereNothingIsCompared()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                var host = table.Join(HashB, devMode: true);
+
+                Assert.IsTrue(host.Player.SaidHello);
+                Assert.AreEqual(TableVerification.Developer, table.Context.State.Verification);
+                Assert.AreEqual("1:" + HashB, table.Context.State.TableFingerprint);
+                Assert.IsTrue(table.Context.Game.IsDeveloperMode, "It must show in the game list");
+
+                var joiner = table.Join(HashB);
+                Assert.IsTrue(joiner.Player.SaidHello);
+            }
+        }
+
+        [Test]
+        public void PublishedGame_Reconnect_WithOtherFiles_IsRefused()
+        {
+            using (var table = new Table(Published(HashA)))
+            {
+                table.Join(HashA);
+                var other = table.Join(HashA);
+
+                var back = table.Connect();
+                back.Socket.Handler.GameFingerprint("1", HashB, false);
+                back.HelloAgain(other);
+
+                Assert.AreEqual("1:" + HashA, other.Player.Fingerprint.Value, "The seat keeps what it had");
+                var kick = back.ReadFrames().Single();
+                Assert.AreEqual(KickId, kick.Id);
+                Assert.AreEqual(NotThePublishedFiles, kick.Reader.ReadString());
+            }
+        }
+
+        [Test]
+        public void UnpublishedVersionOfAPublishedGame_NormalHost_IsRefused()
+        {
+            using (var table = new Table(PublishedGame.UnknownVersion))
+            {
+                var host = table.Connect();
+                host.Socket.Handler.GameFingerprint("1", HashA, false);
+                host.Hello();
+
+                Assert.IsFalse(host.Player.SaidHello);
+                Assert.AreEqual(TableVerification.Unknown, table.Context.State.Verification);
+
+                var kick = host.ReadFrames().Single();
+                Assert.AreEqual(KickId, kick.Id);
+                Assert.AreEqual(
+                    string.Format(Octgn.Library.Localization.L.D.ServerMessage__NotAPublishedVersion_Format, "Verification fixture game", new Version("1.0")),
+                    kick.Reader.ReadString());
+                CollectionAssert.IsEmpty(table.Context.State.Players.KickedPlayers);
+            }
+        }
+
+        [Test]
+        public void UnpublishedVersionOfAPublishedGame_DeveloperModeHost_MakesADeveloperTable()
+        {
+            using (var table = new Table(PublishedGame.UnknownVersion))
+            {
+                var host = table.Join(HashA, devMode: true);
+
+                Assert.IsTrue(host.Player.SaidHello, "This is how a game developer tests a version before publishing it");
+                Assert.AreEqual(TableVerification.Developer, table.Context.State.Verification);
+                Assert.IsTrue(table.Context.Game.IsDeveloperMode);
+
+                var joiner = table.Join(HashB);
+                Assert.IsTrue(joiner.Player.SaidHello);
+            }
+        }
+
+        [Test]
+        public void NothingKnownAboutThePublishedGame_IsAHostComparisonTable()
+        {
+            using (var table = new Table(PublishedGame.None))
+            {
+                table.Join(HashA);
+                var joiner = table.Join(HashB);
+
+                Assert.IsTrue(joiner.Player.SaidHello);
+                Assert.AreEqual(TableVerification.Host, table.Context.State.Verification);
+            }
+        }
+
         [Test]
         public void Fingerprint_CannotBeChangedAfterHello()
         {
@@ -456,9 +656,11 @@ namespace Octgn.Test.Server
 
             public GameContext Context { get { return _server.Context; } }
 
-            public Table()
+            /// <param name="published">What a hosting service would have told the server, or null for a table nobody vouches for.</param>
+            public Table(PublishedGame published = null)
             {
                 var config = new Config { IsLocal = true, PlayerTimeoutSeconds = 3600 };
+                if (published != null) config.Published = published;
                 var hostedGame = new HostedGame
                 {
                     Id = Guid.NewGuid(),
