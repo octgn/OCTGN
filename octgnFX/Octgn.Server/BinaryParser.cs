@@ -760,6 +760,15 @@ namespace Octgn.Server
 					_socket.Handler.GroupProtectionReq(arg0, arg1);
 					break;
 				}
+				case 111:
+				{
+					string arg0 = reader.ReadString();
+					string arg1 = reader.ReadString();
+					bool arg2 = reader.ReadBoolean();
+					Log.Debug($"SERVER IN:  GameFingerprint");
+					_socket.Handler.GameFingerprint(arg0, arg1, arg2);
+					break;
+				}
 				default:
 					Debug.WriteLine(L.D.ServerMessage__UnknownBinaryMessage + method);
 					break;
@@ -769,6 +778,6 @@ namespace Octgn.Server
 
 		public static byte PingId = 87;
 
-		public static byte[] AnonymousCalls = new byte[] { 0, 3, 4, 87 };
+		public static byte[] AnonymousCalls = new byte[] { 0, 3, 4, 87, 111 };
 	}
 }

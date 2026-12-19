@@ -7,6 +7,7 @@ using System.Linq;
 using System.Reflection;
 using log4net;
 using Octgn.Library.Localization;
+using Octgn.Library.Verification;
 using Octgn.Site.Api;
 using Octgn.Site.Api.Models;
 
@@ -174,7 +175,69 @@ namespace Octgn.Server
                     hostedGameVersion);
                 return false;
             }
+
+            // The client must have said which game files it runs before it says hello
+            var fingerprint = _player.Fingerprint;
+            if (fingerprint == null) {
+                Log.Warn($"User {nick} said hello without a game fingerprint.");
+                ErrorAndCloseConnection(L.D.ServerMessage__NoGameFingerprint);
+                return false;
+            }
+
+            // A client in developer mode runs whatever is on its disk. It may only sit at a table
+            // whose host opened it in developer mode, where everybody is told so. Unknown means
+            // that this client is about to become the host.
+            var verification = _context.State.Verification;
+            if (fingerprint.DevMode && verification != TableVerification.Unknown && verification != TableVerification.Developer) {
+                Log.Warn($"User {nick} tried to join in developer mode, but the table is verified by {verification}.");
+                ErrorAndCloseConnection(L.D.ServerMessage__DeveloperModeNotAllowed);
+                return false;
+            }
             return true;
+        }
+
+        /// <summary>
+        /// The client says which game files it runs. This comes before Hello or HelloAgain, and
+        /// it can't be changed afterwards on the same connection.
+        /// </summary>
+        public void GameFingerprint(string format, string hash, bool devMode) {
+            if (_player.SaidHello) return;
+
+            if (!ClientFingerprint.TryCreate(format, hash, devMode, out var fingerprint)) {
+                Log.Warn($"{_player}: Sent a game fingerprint that can't be read. It is ignored.");
+                _player.Fingerprint = null;
+                return;
+            }
+
+            _player.Fingerprint = fingerprint;
+        }
+
+        /// <summary>
+        /// The first player at a table is its host, and their client decides how the table is
+        /// verified for as long as it exists.
+        /// </summary>
+        private void SetupVerification(ClientFingerprint hostFingerprint) {
+            var state = _context.State;
+            if (state.Verification != TableVerification.Unknown) return;
+
+            state.Verification = hostFingerprint.DevMode ? TableVerification.Developer : TableVerification.Host;
+            state.TableFingerprint = hostFingerprint.Value;
+
+            Log.Info($"{_context.Game.GameName}: Table verification is {state.Verification}, table fingerprint is '{state.TableFingerprint}'.");
+        }
+
+        /// <summary>
+        /// Tells one player how the table is verified, and what everybody is compared with.
+        /// </summary>
+        private void SendVerification(Player to) {
+            to.Rpc.VerificationMode((byte)_context.State.Verification, _context.State.TableFingerprint);
+        }
+
+        private static void SendFingerprint(IClientCalls to, Player of) {
+            var fingerprint = of.Fingerprint;
+            if (fingerprint == null) return;
+
+            to.PlayerFingerprint(of.Id, fingerprint.Value, fingerprint.DevMode);
         }
 
         private void ErrorAndCloseConnection(string message, params object[] args) {
@@ -206,16 +269,22 @@ namespace Octgn.Server
 
             _player.SaidHello = true;
 
+            SetupVerification(_player.Fingerprint);
+
             // Welcome newcomer and asign them their side
             _player.Rpc.Welcome(_player.Id, _context.Game.Id, _context.Game.Name, GameStarted);
+            SendVerification(_player);
             _player.Rpc.PlayerSettings(_player.Id, _player.Settings.InvertedTable, _player.Settings.IsSpectator);
 
             // Notify everybody of the newcomer
             _context.Broadcaster.NewPlayer(_player.Id, nick, userId, pkey, _player.Settings.InvertedTable, _player.Settings.IsSpectator);
+            SendFingerprint(_context.Broadcaster, _player);
 
             // Add everybody to the newcomer
-            foreach (var player in _context.State.Players.Players.Where(x => x.Id != _player.Id))
+            foreach (var player in _context.State.Players.Players.Where(x => x.Id != _player.Id)) {
                 _player.Rpc.NewPlayer(player.Id, player.Nick, player.UserId, player.Pkey, player.Settings.InvertedTable, player.Settings.IsSpectator);
+                SendFingerprint(_player.Rpc, player);
+            }
 
             // Notify the newcomer of table sides
             _player.Rpc.Settings(_context.State.Settings.UseTwoSidedTable, _context.State.Settings.AllowSpectators, _context.State.Settings.MuteSpectators, _context.State.Settings.AllowCardList);
@@ -253,18 +322,26 @@ namespace Octgn.Server
             }
             var software = client + " (" + clientVer + ')';
 
+            // The fingerprint came in on the new connection. The files may have changed since the player was last here.
+            var fingerprint = _player.Fingerprint;
+
             // Setupthe old PlayerInfo to use our socket, this will reactivate it.
             oldPlayerInfo.ResetSocket(_player);
 
+            oldPlayerInfo.Fingerprint = fingerprint;
             oldPlayerInfo.SaidHello = true;
             // welcome the player and assign them their side
             oldPlayerInfo.Rpc.Welcome(oldPlayerInfo.Id, _context.Game.Id, _context.Game.Name, true);
+            SendVerification(oldPlayerInfo);
             // Notify everybody of the newcomer
             _context.Broadcaster.NewPlayer(oldPlayerInfo.Id, nick, userId, pkey, oldPlayerInfo.Settings.InvertedTable, oldPlayerInfo.Settings.IsSpectator);
+            SendFingerprint(_context.Broadcaster, oldPlayerInfo);
 
             // Add everybody to the newcomer
-            foreach (var player in _context.State.Players.Players.Where(x => x.Id != oldPlayerInfo.Id))
+            foreach (var player in _context.State.Players.Players.Where(x => x.Id != oldPlayerInfo.Id)) {
                 oldPlayerInfo.Rpc.NewPlayer(player.Id, player.Nick, player.UserId, player.Pkey, player.Settings.InvertedTable, player.Settings.IsSpectator);
+                SendFingerprint(oldPlayerInfo.Rpc, player);
+            }
 
             // Notify the newcomer of some shared settings
             oldPlayerInfo.Rpc.Settings(_context.State.Settings.UseTwoSidedTable, _context.State.Settings.AllowSpectators, _context.State.Settings.MuteSpectators, _context.State.Settings.AllowCardList);

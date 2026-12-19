@@ -83,5 +83,7 @@ namespace Octgn.Server
 		void GrantPileViewPermission(byte owner, int group, byte requester, bool granted, bool permanent, string viewType, int cardCount);
 		void Shake(byte player, int card);
 		void GroupProtection(byte player, int group, string state);
+		void VerificationMode(byte mode, string tableFingerprint);
+		void PlayerFingerprint(byte playerId, string fingerprint, bool devMode);
 	}
 }

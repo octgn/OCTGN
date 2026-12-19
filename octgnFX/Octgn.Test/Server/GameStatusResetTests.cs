@@ -183,6 +183,8 @@ namespace Octgn.Test.Server
                 Players.AddClient(socket);
                 var player = Players.Clients.Last();
                 _sockets.Add(player, socket);
+                // A client says which game files it runs before it says hello.
+                socket.Handler.GameFingerprint("1", new string('a', 64), false);
                 socket.Handler.Hello("Player " + Players.TotalPlayersAdded, Guid.NewGuid().ToString(),
                     (ulong)Players.TotalPlayersAdded, "Reset fixture", Context.Config.ServerVersion,
                     Context.Config.ServerVersion, Context.Game.GameId, new Version(Context.Game.GameVersion),

@@ -360,6 +360,11 @@
         </StackPanel>
         <!--<ctrl:SubscribeMessage Grid.RowSpan="5" Canvas.ZIndex="10" Visibility="Collapsed" x:Name="SubscribeMessage"/>-->
         <Border x:Name="TableHolder" Grid.Row="2" Grid.RowSpan="1" />
+        <Border x:Name="DeveloperTableBanner" Grid.Row="2" Canvas.ZIndex="4" HorizontalAlignment="Center" VerticalAlignment="Top"
+                IsHitTestVisible="False" Background="#DDB71C1C" CornerRadius="0,0,4,4" Padding="12,3"
+                Visibility="{Binding Source={x:Static octgn:Program.GameEngine}, Path=ShowDeveloperTableBanner, Converter={StaticResource BooleanToVisibilityConverter}}">
+            <TextBlock Foreground="White" FontWeight="Bold" FontSize="12" Text="DEVELOPER MODE TABLE: game files are not verified" />
+        </Border>
         <!--<gui:TableControl Grid.Row="2" Grid.RowSpan="1"
                           x:Name="table" DataContext="{Binding Table}"
                           KeyboardNavigation.IsTabStop="True"
@@ -422,6 +427,11 @@
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Margin="0">
                             <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Focusable="False" />
+                            <Border Margin="5,0,0,0" Padding="4,0" CornerRadius="2" Background="#FFFFC107" VerticalAlignment="Center"
+                                    ToolTip="{Binding VerificationDetail}"
+                                    Visibility="{Binding HasVerificationBadge,Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock FontSize="11" FontWeight="Bold" Foreground="#FF222222" Focusable="False" Text="{Binding VerificationBadge}" />
+                            </Border>
                             <TextBlock VerticalAlignment="Center" Focusable="False" Margin="5,0,0,0" FontWeight="Normal"
                          FontSize="11" Initialized="InitializePlayerSummary" />
                             <Button VerticalAlignment="Center" Click="NextTurnClicked" Focusable="False" Margin="5,0,-8,0"

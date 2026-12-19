@@ -145,8 +145,10 @@
     <Compile Include="Library\ConfigFileSaveTests.cs" />
     <Compile Include="DataNew\FileDB\CollectionDefinition.cs" />
     <Compile Include="Library\XFileOpenTests.cs" />
+    <Compile Include="Library\Verification\ClientFingerprintTests.cs" />
     <Compile Include="Library\Verification\GameManifestTests.cs" />
     <Compile Include="Library\Verification\GameSnapshotTests.cs" />
+    <Compile Include="Library\Verification\VerificationTextTests.cs" />
     <Compile Include="Library\Networking\GameBroadcastingTests.cs" />
     <Compile Include="OctgnApp\Play\State\GameSaveTests.cs" />
     <Compile Include="OctgnApp\Play\State\StateSaveTests.cs" />
@@ -158,6 +160,7 @@
     <Compile Include="OctgnApp\Scripting\VersionRegistrationTests.cs" />
     <Compile Include="PlayGround.cs" />
     <Compile Include="Server\GameStatusResetTests.cs" />
+    <Compile Include="Server\ScriptVerificationTests.cs" />
     <Compile Include="Server\ServerPortReuseTests.cs" />
     <Compile Include="Server\HostedGameProcessTests.cs" />
     <Compile Include="Server\ServerShutdownTests.cs" />

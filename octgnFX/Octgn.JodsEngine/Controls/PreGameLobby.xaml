@@ -96,6 +96,11 @@
                                 </MultiBinding>
                             </TextBlock.Text>
                         </TextBlock>
+                        <Border Margin="8,0,0,0" Padding="5,1" CornerRadius="2" Background="#FFFFC107" VerticalAlignment="Center"
+                                ToolTip="{Binding VerificationDetail}"
+                                Visibility="{Binding HasVerificationBadge,Converter={StaticResource BooleanToVisibilityConverter}}">
+                            <TextBlock FontSize="11" FontWeight="Bold" Foreground="#FF222222" Text="{Binding VerificationBadge}" />
+                        </Border>
                         <!--<TextBlock Grid.Column="1" FontSize="12" Margin="0" Text="Profile Page" Foreground="WhiteSmoke" 
                                TextDecorations="Underline" Cursor="Hand" MouseUp="ProfileMouseUp"/>-->
                     </StackPanel>
@@ -176,6 +181,14 @@
                             <TextBlock x:Name="descriptionLabel"  />
                             <Grid Height="6"/>
                             <TextBlock FontSize="12" FontStyle="Italic">*DC is the percent of games the user disconnects from. 100% means the user disconnects from all the games they play, 0% means they disconnect from none.</TextBlock>
+                            <Border Margin="0,8,0,0" Padding="8,5" CornerRadius="2" Background="#33FFC107" DataContext="{x:Static o:Program.GameEngine}"
+                                    Visibility="{Binding ShowQuietVerificationNotice,Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock FontSize="12" Foreground="#FFEEEEEE" TextWrapping="Wrap" Text="{Binding VerificationNotice}" />
+                            </Border>
+                            <Border Margin="0,8,0,0" Padding="8,5" CornerRadius="2" Background="#FFB71C1C" DataContext="{x:Static o:Program.GameEngine}"
+                                    Visibility="{Binding ShowDeveloperTableBanner,Converter={StaticResource BooleanToVisibilityConverter}}">
+                                <TextBlock FontSize="12" FontWeight="Bold" Foreground="#FFEEEEEE" TextWrapping="Wrap" Text="{Binding VerificationNotice}" />
+                            </Border>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource ButtonBarPanel}" Grid.Row="1" Grid.ColumnSpan="2">

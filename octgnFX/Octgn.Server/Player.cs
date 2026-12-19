@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Reflection;
 using log4net;
 using Octgn.Library.Networking;
+using Octgn.Library.Verification;
 using Octgn.Site.Api;
 using Octgn.Site.Api.Models;
 
@@ -14,6 +15,11 @@ namespace Octgn.Server
         internal static ILog Log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
 
         public const byte HOSTPLAYERID = 1;
+
+        /// <summary>
+        /// Where the message id sits in a packet, after the length and the muted counter.
+        /// </summary>
+        private const int MessageIdOffset = 8;
 
         /// <summary>
         /// Player Id
@@ -56,6 +62,12 @@ namespace Octgn.Server
         /// Did the player say hello?
         /// </summary>
         public bool SaidHello { get; set; }
+
+        /// <summary>
+        /// What the client reported about its copy of the game before it said Hello.
+        /// Null until it has.
+        /// </summary>
+        public ClientFingerprint Fingerprint { get; internal set; }
 
         public IClientCalls Rpc => _socket.Rpc;
 
@@ -148,8 +160,15 @@ namespace Octgn.Server
                 _socket.OnPingReceived();
 
                 if (!SaidHello) {
-                    if (!BinaryParser.AnonymousCalls.Contains(e.Data[4])) {
-                        Log.Warn($"{this}: Packet Dropped(Hello Not Received Yet): {e.Data[4]}");
+                    // A packet is its length (4 bytes), the muted counter (4 bytes) and then the message id.
+                    if (e.Data.Length <= MessageIdOffset) {
+                        Log.Warn($"{this}: Packet Dropped(Hello Not Received Yet): too short, {e.Data.Length} bytes");
+
+                        return;
+                    }
+
+                    if (!BinaryParser.AnonymousCalls.Contains(e.Data[MessageIdOffset])) {
+                        Log.Warn($"{this}: Packet Dropped(Hello Not Received Yet): {e.Data[MessageIdOffset]}");
 
                         return;
                     }
