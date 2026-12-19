@@ -193,6 +193,26 @@ namespace Octgn.Server
                 ErrorAndCloseConnection(L.D.ServerMessage__DeveloperModeNotAllowed);
                 return false;
             }
+
+            // When the hosting service knows the published game, every player must run exactly
+            // that, the host included. The one way around it is a developer mode table, which
+            // says what it is to everybody at it and in the game list.
+            var developerTable = verification == TableVerification.Developer
+                || (verification == TableVerification.Unknown && fingerprint.DevMode);
+            var published = _context.Config.Published;
+
+            if (!developerTable && published.Status == PublishedGameStatus.UnknownVersion) {
+                Log.Warn($"User {nick} was refused: version {hostedGameVersion} of {_context.Game.GameName} is not a published version.");
+                ErrorAndCloseConnection(L.D.ServerMessage__NotAPublishedVersion_Format, _context.Game.GameName, hostedGameVersion);
+                return false;
+            }
+
+            if (!developerTable && published.Status == PublishedGameStatus.Known
+                && !ClientFingerprint.Matches(published.Fingerprint, fingerprint.Value)) {
+                Log.Warn($"User {nick} was refused: their game files ({fingerprint}) are not the published ones ({published.Fingerprint}).");
+                ErrorAndCloseConnection(L.D.ServerMessage__NotThePublishedFiles_Format, _context.Game.GameName, hostedGameVersion);
+                return false;
+            }
             return true;
         }
 
@@ -213,15 +233,27 @@ namespace Octgn.Server
         }
 
         /// <summary>
-        /// The first player at a table is its host, and their client decides how the table is
-        /// verified for as long as it exists.
+        /// The first player at a table is its host. How the table is verified is decided when
+        /// they arrive, and stays that way for as long as the table exists: a developer mode
+        /// table if the host runs in developer mode, a check against the published game if the
+        /// hosting service knows it, and otherwise a comparison with the host's copy.
         /// </summary>
         private void SetupVerification(ClientFingerprint hostFingerprint) {
             var state = _context.State;
             if (state.Verification != TableVerification.Unknown) return;
 
-            state.Verification = hostFingerprint.DevMode ? TableVerification.Developer : TableVerification.Host;
-            state.TableFingerprint = hostFingerprint.Value;
+            var published = _context.Config.Published;
+
+            if (hostFingerprint.DevMode) {
+                state.Verification = TableVerification.Developer;
+                state.TableFingerprint = hostFingerprint.Value;
+            } else if (published.Status == PublishedGameStatus.Known) {
+                state.Verification = TableVerification.Published;
+                state.TableFingerprint = published.Fingerprint;
+            } else {
+                state.Verification = TableVerification.Host;
+                state.TableFingerprint = hostFingerprint.Value;
+            }
 
             // The table is broadcast from this object, so this is what puts developer mode in the game list.
             if (state.Verification == TableVerification.Developer) {

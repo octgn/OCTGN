@@ -2,6 +2,7 @@
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
 using System.Configuration;
+using System.Linq;
 
 namespace Octgn.Online.GameService
 {
@@ -36,5 +37,35 @@ namespace Octgn.Online.GameService
         public string ApiKey => ConfigurationManager.AppSettings[nameof(ApiKey)];
         public string ApiUrl => ConfigurationManager.AppSettings[nameof(ApiUrl)];
         public string HostName => ConfigurationManager.AppSettings[nameof(HostName)];
+
+        /// <summary>
+        /// The package feeds whose games count as published, separated by ';'. Tables of a game
+        /// found there are checked against the published package. An empty value turns the check off.
+        /// </summary>
+        public string[] PublishedGameFeeds {
+            get {
+                var value = ConfigurationManager.AppSettings[nameof(PublishedGameFeeds)]
+                    ?? "https://www.myget.org/F/octgngames/;https://www.myget.org/F/octgngamedirectory/";
+
+                return value.Split(new[] { ';' }, System.StringSplitOptions.RemoveEmptyEntries)
+                    .Select(x => x.Trim())
+                    .Where(x => x.Length > 0)
+                    .ToArray();
+            }
+        }
+
+        /// <summary>
+        /// How long a host waits for the published package to be fetched before the table is
+        /// started without it.
+        /// </summary>
+        public double PublishedGameLookupSeconds {
+            get {
+                double seconds;
+                return double.TryParse(ConfigurationManager.AppSettings[nameof(PublishedGameLookupSeconds)],
+                        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds) && seconds >= 0
+                    ? seconds
+                    : 5;
+            }
+        }
     }
 }
