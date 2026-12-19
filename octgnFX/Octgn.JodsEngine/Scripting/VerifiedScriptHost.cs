@@ -141,6 +141,35 @@ namespace Octgn.Scripting
         }
 
         /// <summary>
+        /// The full path of a script of the game, from the path the game definition gives for it.
+        /// </summary>
+        public static string GameScriptPath(string gameDirectory, string declaredPath) {
+            var relativePath = (declaredPath ?? string.Empty)
+                .TrimStart('/', '\\')
+                .Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+            try {
+                return Path.Combine(gameDirectory, relativePath);
+            } catch (ArgumentException) {
+                // Not a usable path. Reading it fails, and that is reported as a script that could not be loaded.
+                return relativePath;
+            }
+        }
+
+        /// <summary>
+        /// The text of a script the game definition declares. While a <see cref="GameSnapshot"/>
+        /// is installed the script has to be one of its files, so a script outside the game
+        /// folder, or one that is not a Python file, is refused instead of being read from
+        /// disk. With no snapshot installed, as in developer mode, the file is read as it is.
+        /// </summary>
+        /// <exception cref="FileNotFoundException">A snapshot is installed and does not hold the script.</exception>
+        public static string ReadGameScript(string path) {
+            var snapshot = GameSnapshot.Current;
+            if (snapshot == null) return File.ReadAllText(path);
+
+            return snapshot.ReadText(path);
+        }
+
+        /// <summary>
         /// Whether the path is directly inside the library folder, and the file name if it is.
         /// </summary>
         private static bool TryGetLibraryModuleFile(string path, out string moduleFile) {

@@ -113,6 +113,67 @@ namespace Octgn.Test.OctgnApp.Scripting
             Assert.AreEqual(PythonFileOrigin.BuiltIn, PythonFileSource.Locate(LibraryFile("collections.py")));
         }
 
+        [TestCase("Scripts/actions.py")]
+        [TestCase("/Scripts/actions.py")]
+        public void GameScriptPath_IsThePathInsideTheGameFolder(string declaredPath) {
+            var expected = Path.Combine(_gameDirectory, "Scripts", "actions.py");
+
+            Assert.AreEqual(Path.GetFullPath(expected), Path.GetFullPath(PythonFileSource.GameScriptPath(_gameDirectory, declaredPath)));
+        }
+
+        [Test]
+        public void GameScriptPath_OfAnUnusablePath_DoesNotThrow() {
+            Assert.DoesNotThrow(() => PythonFileSource.GameScriptPath(_gameDirectory, "Scripts/act\0ions.py"));
+            Assert.DoesNotThrow(() => PythonFileSource.GameScriptPath(_gameDirectory, null));
+        }
+
+        [Test]
+        public void WithASnapshot_ADeclaredScriptRunsFromTheHashedCopy_AfterItWasDeleted() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var script = PythonFileSource.GameScriptPath(_gameDirectory, "Scripts/actions.py");
+
+            File.Delete(script);
+
+            Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(script));
+        }
+
+        [Test]
+        public void WithASnapshot_ADeclaredScriptThatIsNotAPythonFile_IsRefused() {
+            Write("Scripts/actions.txt", "x = 'not hashed'\n");
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            var script = PythonFileSource.GameScriptPath(_gameDirectory, "Scripts/actions.txt");
+
+            Assert.IsTrue(File.Exists(script));
+            Assert.Throws<FileNotFoundException>(() => PythonFileSource.ReadGameScript(script));
+        }
+
+        [Test]
+        public void WithASnapshot_ADeclaredScriptOutsideTheGameFolder_IsRefused() {
+            var shared = Path.Combine(Path.GetDirectoryName(_gameDirectory), "shared-" + Path.GetFileName(_gameDirectory));
+            Directory.CreateDirectory(shared);
+            try {
+                File.WriteAllText(Path.Combine(shared, "actions.py"), "x = 'not hashed'\n");
+                GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+                var script = PythonFileSource.GameScriptPath(_gameDirectory, "../" + Path.GetFileName(shared) + "/actions.py");
+
+                Assert.IsTrue(File.Exists(script));
+                Assert.Throws<FileNotFoundException>(() => PythonFileSource.ReadGameScript(script));
+            } finally {
+                Directory.Delete(shared, true);
+            }
+        }
+
+        [Test]
+        public void WithNoSnapshot_ADeclaredScriptIsReadFromDisk() {
+            Write("Scripts/actions.txt", "x = 'edited by a game developer'\n");
+
+            var script = PythonFileSource.GameScriptPath(_gameDirectory, "Scripts/actions.txt");
+
+            Assert.AreEqual("x = 'edited by a game developer'\n", PythonFileSource.ReadGameScript(script));
+        }
+
         [Test]
         public void FilesThatAreNotPython_AreLeftAlone() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));

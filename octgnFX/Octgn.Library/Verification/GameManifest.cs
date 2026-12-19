@@ -111,16 +111,21 @@ namespace Octgn.Library.Verification
             if (canonicalPath == DefinitionFile) return true;
             if (canonicalPath.EndsWith(".py", StringComparison.Ordinal)) return true;
 
-            return canonicalPath.StartsWith(SetsFolder, StringComparison.Ordinal)
-                && canonicalPath.EndsWith(".xml", StringComparison.Ordinal);
+            return IsCardData(canonicalPath);
         }
 
         /// <summary>
-        /// Whether the content of the file is small enough, and needed often enough, to keep in
-        /// memory once it was hashed. Card data is not: it can run to hundreds of megabytes.
+        /// Whether the content of the file is kept in memory once it was hashed: the game
+        /// definition and every Python file, wherever it is. Card data, the XML under Sets, is
+        /// not: it can run to hundreds of megabytes.
         /// </summary>
         public static bool IsKeptInMemory(string canonicalPath) {
-            return IsCovered(canonicalPath) && !canonicalPath.StartsWith(SetsFolder, StringComparison.Ordinal);
+            return IsCovered(canonicalPath) && !IsCardData(canonicalPath);
+        }
+
+        private static bool IsCardData(string canonicalPath) {
+            return canonicalPath.StartsWith(SetsFolder, StringComparison.Ordinal)
+                && canonicalPath.EndsWith(".xml", StringComparison.Ordinal);
         }
 
         /// <summary>

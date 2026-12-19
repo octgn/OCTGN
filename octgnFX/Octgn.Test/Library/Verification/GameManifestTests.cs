@@ -127,5 +127,15 @@ namespace Octgn.Test.Library.Verification
         public void IsCovered_CoversTheDefinitionPythonAndSetXml(string canonicalPath, bool expected) {
             Assert.AreEqual(expected, GameManifest.IsCovered(canonicalPath));
         }
+
+        [TestCase("definition.xml", true)]
+        [TestCase("scripts/actions.py", true)]
+        [TestCase("sets/abc/extra.py", true, Description = "A script is kept wherever it is")]
+        [TestCase("sets/abc/set.xml", false)]
+        [TestCase("sets/abc/cards/extra.xml", false)]
+        [TestCase("readme.txt", false, Description = "Not covered at all")]
+        public void IsKeptInMemory_KeepsTheDefinitionAndEveryPythonFile(string canonicalPath, bool expected) {
+            Assert.AreEqual(expected, GameManifest.IsKeptInMemory(canonicalPath));
+        }
     }
 }

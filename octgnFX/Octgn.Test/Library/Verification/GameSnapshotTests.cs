@@ -149,6 +149,63 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
+        public void Read_GivesTheHashedScript_WhenTheScriptIsUnderSets() {
+            var script = Write(_gameDirectory, "Sets/ABC/extra.py", "y = 2\n");
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            File.WriteAllText(script, "y = 'tampered'\n");
+            Assert.AreEqual("y = 2\n", GameSnapshot.ReadAllText(script));
+
+            File.Delete(script);
+            Assert.AreEqual("y = 2\n", GameSnapshot.ReadAllText(script));
+        }
+
+        [Test]
+        public void ReadText_GivesTheHashedText_AfterTheFileChangedOrWasDeleted() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+
+            File.WriteAllText(PathOf("Scripts/actions.py"), "def a():\n    return 'tampered'\n");
+            Assert.AreEqual("def a():\n    return 1\n", snapshot.ReadText(PathOf("Scripts/actions.py")));
+
+            File.Delete(PathOf("Scripts/actions.py"));
+            Assert.AreEqual("def a():\n    return 1\n", snapshot.ReadText(PathOf("Scripts/actions.py")));
+        }
+
+        [Test]
+        public void ReadText_RefusesAFileTheHashDoesNotCover() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+
+            // It is there, and ReadAllText would read it from disk.
+            Assert.IsTrue(File.Exists(PathOf("readme.txt")));
+            Assert.Throws<FileNotFoundException>(() => snapshot.ReadText(PathOf("readme.txt")));
+        }
+
+        [Test]
+        public void ReadText_RefusesAFileOutsideTheGameFolder() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+
+            var otherGame = _gameDirectory + "-other";
+            try {
+                Write(otherGame, "Scripts/actions.py", "other game");
+                var throughTheGameFolder = Path.Combine(_gameDirectory, "..", Path.GetFileName(otherGame), "Scripts", "actions.py");
+
+                Assert.IsTrue(File.Exists(throughTheGameFolder));
+                Assert.Throws<FileNotFoundException>(() => snapshot.ReadText(throughTheGameFolder));
+            } finally {
+                Directory.Delete(otherGame, true);
+            }
+        }
+
+        [Test]
+        public void ReadText_RefusesAFileAddedAfterTheSnapshot() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+
+            var late = Write(_gameDirectory, "Scripts/late.py", "x = 1\n");
+
+            Assert.Throws<FileNotFoundException>(() => snapshot.ReadText(late));
+        }
+
+        [Test]
         public void Read_FindsTheFile_HoweverThePathIsWritten() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
             File.WriteAllText(PathOf("Scripts/actions.py"), "tampered");

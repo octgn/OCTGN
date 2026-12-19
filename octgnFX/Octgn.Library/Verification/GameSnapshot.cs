@@ -132,6 +132,22 @@ namespace Octgn.Library.Verification
         }
 
         /// <summary>
+        /// The text of a file that has to be part of the verified game, such as a script the
+        /// game runs. Unlike <see cref="ReadAllText"/> this never falls back to the file on
+        /// disk, which could hold anything.
+        /// </summary>
+        /// <exception cref="FileNotFoundException">
+        /// The snapshot does not hold the file: it is outside the game folder, it is not of a
+        /// kind the game hash covers, or it was not there when the snapshot was taken.
+        /// </exception>
+        public string ReadText(string path) {
+            if (!Contains(path))
+                throw new FileNotFoundException("This file is not one of the game's verified files, so it was not used.", path);
+
+            return Decode(Read(path));
+        }
+
+        /// <summary>
         /// The bytes of a file: the hashed content if the installed snapshot covers the file,
         /// and the file as it is on disk otherwise.
         /// </summary>
@@ -149,7 +165,11 @@ namespace Octgn.Library.Verification
             var snapshot = _current;
             if (snapshot == null || !snapshot.Covers(path)) return File.ReadAllText(path);
 
-            using (var reader = new StreamReader(new MemoryStream(snapshot.Read(path), false), Encoding.UTF8, true)) {
+            return Decode(snapshot.Read(path));
+        }
+
+        private static string Decode(byte[] bytes) {
+            using (var reader = new StreamReader(new MemoryStream(bytes, false), Encoding.UTF8, true)) {
                 return reader.ReadToEnd();
             }
         }

@@ -127,31 +127,42 @@ namespace Octgn.Scripting
             }
             
             Log.Debug("Loading Scripts...");
-            foreach (var script in Program.GameEngine.Definition.GetScripts().ToArray())
+            foreach (var scriptPath in GameScriptPaths(workingDirectory))
             {
                 try
                 {
-                    Log.DebugFormat("Loading Script {0}", script.Path);
+                    Log.DebugFormat("Loading Script {0}", scriptPath);
                     // The hashed copy of the script when the game was verified, the file otherwise.
-                    var str = GameSnapshot.ReadAllText(script.Path);
+                    var str = PythonFileSource.ReadGameScript(scriptPath);
                     str = ConvertWinforms(str);
-                    var src = _engine.CreateScriptSourceFromString(str, script.Path);
+                    var src = _engine.CreateScriptSourceFromString(str, scriptPath);
                     //var src = _engine.CreateScriptSourceFromFile(script.Path);
                     src.Execute(ActionsScope);
                     Log.DebugFormat("Script Loaded");
                 }
                 catch (Exception e)
                 {
-                    var gs = script ?? new Octgn.DataNew.Entities.GameScript()
-                    {
-                        Path = "Unknown"
-                    };
                     var eo = _engine.GetService<ExceptionOperations>();
                     var error = eo.FormatException(e);
-                    Program.GameMess.Warning("Could not load script " + gs.Path + Environment.NewLine + error);
+                    Program.GameMess.Warning("Could not load script " + scriptPath + Environment.NewLine + error);
                 }
             }
             Log.Debug("Scripts Loaded.");
+        }
+
+        /// <summary>
+        /// The scripts to run, in the order the game declares them. A verified table takes the
+        /// list from the game definition that was hashed, not from the files that are on disk
+        /// now, so a script that was deleted since still runs from its hashed copy. Developer
+        /// mode and a local table run the script files that are there.
+        /// </summary>
+        private static string[] GameScriptPaths(string gameDirectory)
+        {
+            var definition = Program.GameEngine.Definition;
+            if (GameSnapshot.Current == null)
+                return definition.GetScripts().Select(x => x.Path).ToArray();
+
+            return definition.Scripts.Select(x => PythonFileSource.GameScriptPath(gameDirectory, x)).ToArray();
         }
 
         /// <summary>
