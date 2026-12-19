@@ -1,1 +1,2 @@
 Fixed default markers having no count and can't drag off card
+A game table now loads its game's definition and card data once and keeps them in memory, so files changed or deleted during a game no longer affect it (developer mode still reloads changed files)
