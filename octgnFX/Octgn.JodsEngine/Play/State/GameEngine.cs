@@ -190,11 +190,15 @@ namespace Octgn
         /// <summary>
         /// Reads all of the game's card data now, instead of when something first asks for a
         /// card. Outside developer mode the engine keeps what it has loaded, so from here on
-        /// the game does not depend on its files.
+        /// the game does not depend on its files. A verified game was loaded from the bytes
+        /// that were hashed, and those are let go here: the cards are what is kept.
         /// </summary>
         private void LoadCardData()
         {
             var sets = Definition.Sets().ToArray();
+
+            var snapshot = GameSnapshot.Current;
+            if (snapshot != null) snapshot.ReleaseCardData();
 
             Log.Info($"Loaded {sets.Length} sets of {Definition.Name}");
         }

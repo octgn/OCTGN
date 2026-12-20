@@ -20,7 +20,7 @@
         public bool KeepsLoadedData { get; private set; }
 
         private readonly Dictionary<Guid, DirectoryInfo[]> _keptSearchIndex = new Dictionary<Guid, DirectoryInfo[]>();
-        private GameSnapshot _keptSearchIndexSnapshot;
+        private GameSnapshot _followedSnapshot;
 
         private readonly HashSet<string> _failedLoads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -68,22 +68,20 @@
         internal DirectoryInfo[] SearchIndex(ICollectionDefinition definition)
         {
             var snapshot = GameSnapshot.Current;
+
+            lock (_keptSearchIndex)
+            {
+                if (!ReferenceEquals(_followedSnapshot, snapshot))
+                {
+                    _followedSnapshot = snapshot;
+                    ForgetWhatWasLoadedBefore(snapshot);
+                }
+            }
+
             if (!KeepsLoadedData) return VerifiedSearchIndex.Apply(definition, definition.CreateSearchIndex(), snapshot);
 
             lock (_keptSearchIndex)
             {
-                // A list that was made before the game was verified doesn't follow what was verified.
-                if (!ReferenceEquals(_keptSearchIndexSnapshot, snapshot))
-                {
-                    _keptSearchIndex.Clear();
-                    _keptSearchIndexSnapshot = snapshot;
-                    // What failed to load before the game was verified gets its try as verified.
-                    lock (_failedLoads)
-                    {
-                        _failedLoads.Clear();
-                    }
-                }
-
                 DirectoryInfo[] index;
                 if (!_keptSearchIndex.TryGetValue(definition.Key, out index))
                 {
@@ -93,6 +91,29 @@
                 // A query narrows its own copy.
                 return (DirectoryInfo[])index.Clone();
             }
+        }
+
+        /// <summary>
+        /// Drops what the database holds from before the game was verified, so that nothing of
+        /// the game is used that did not come from its verified files. The engine verifies a
+        /// game before it reads it, so there is normally nothing to drop. This is for the case
+        /// that something read the game first.
+        /// </summary>
+        private void ForgetWhatWasLoadedBefore(GameSnapshot snapshot)
+        {
+            // A list that was made before the game was verified doesn't follow what was verified.
+            _keptSearchIndex.Clear();
+            // What failed to load before the game was verified gets its try as verified.
+            lock (_failedLoads)
+            {
+                _failedLoads.Clear();
+            }
+
+            if (snapshot == null) return;
+
+            // An object that was loaded from the game's files as they were before is not verified.
+            var cache = Cache as FullCacheProvider;
+            if (cache != null) cache.InvalidatePaths(snapshot.Covers);
         }
 
         /// <summary>

@@ -115,15 +115,14 @@ namespace Octgn.Library.Verification
         }
 
         /// <summary>
-        /// Whether the content of the file is kept in memory once it was hashed: the game
-        /// definition and every Python file, wherever it is. Card data, the XML under Sets, is
-        /// not: it can run to hundreds of megabytes.
+        /// Whether the file at this canonical path is card data: an XML file under Sets. Card
+        /// data can run to hundreds of megabytes, and it is loaded once, when the table opens.
+        /// So unlike the definition and the Python files, its hashed content is only held
+        /// until then. See <see cref="GameSnapshot.ReleaseCardData"/>.
         /// </summary>
-        public static bool IsKeptInMemory(string canonicalPath) {
-            return IsCovered(canonicalPath) && !IsCardData(canonicalPath);
-        }
+        public static bool IsCardData(string canonicalPath) {
+            if (string.IsNullOrEmpty(canonicalPath)) return false;
 
-        private static bool IsCardData(string canonicalPath) {
             return canonicalPath.StartsWith(SetsFolder, StringComparison.Ordinal)
                 && canonicalPath.EndsWith(".xml", StringComparison.Ordinal);
         }

@@ -280,8 +280,72 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void Read_RefusesCardDataThatChanged() {
+        public void Read_GivesTheHashedCardData_AfterTheFileChanged() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            File.WriteAllText(PathOf("Sets/ABC/set.xml"), "<set cheat='true'/>");
+
+            Assert.AreEqual("<set/>", GameSnapshot.ReadAllText(PathOf("Sets/ABC/set.xml")));
+            using (var reader = new StreamReader(GameSnapshot.OpenRead(PathOf("Sets/ABC/set.xml")))) {
+                Assert.AreEqual("<set/>", reader.ReadToEnd());
+            }
+        }
+
+        [Test]
+        public void Read_GivesTheHashedCardData_AfterTheFileWasRemoved() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Directory.Delete(PathOf("Sets"), true);
+
+            Assert.AreEqual("<set/>", Encoding.ASCII.GetString(GameSnapshot.ReadAllBytes(PathOf("Sets/ABC/set.xml"))));
+        }
+
+        [Test]
+        public void Capture_ReadsEachFileOnce_SoWhatIsLoadedIsWhatWasHashed() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            var hash = snapshot.Hash;
+
+            // Everything the hash covers is gone before the first file is loaded.
+            Directory.Delete(_gameDirectory, true);
+            GameSnapshot.Install(snapshot);
+
+            Assert.AreEqual("<game/>", GameSnapshot.ReadAllText(PathOf("definition.xml")));
+            Assert.AreEqual("def a():\n    return 1\n", GameSnapshot.ReadAllText(PathOf("Scripts/actions.py")));
+            Assert.AreEqual("<set/>", GameSnapshot.ReadAllText(PathOf("Sets/ABC/set.xml")));
+            Assert.AreEqual(hash, GameSnapshot.Current.Hash);
+        }
+
+        [Test]
+        public void ReleaseCardData_KeepsTheScriptsAndTheDefinition() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            GameSnapshot.Install(snapshot);
+
+            snapshot.ReleaseCardData();
+            snapshot.ReleaseCardData();
+            Directory.Delete(_gameDirectory, true);
+
+            Assert.AreEqual("<game/>", GameSnapshot.ReadAllText(PathOf("definition.xml")));
+            Assert.AreEqual("def a():\n    return 1\n", GameSnapshot.ReadAllText(PathOf("Scripts/actions.py")));
+            Assert.IsTrue(snapshot.Contains(PathOf("Sets/ABC/set.xml")));
+        }
+
+        [Test]
+        public void ReleaseCardData_KeepsAScriptThatIsUnderSets() {
+            var script = Write(_gameDirectory, "Sets/ABC/extra.py", "y = 2\n");
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            GameSnapshot.Install(snapshot);
+
+            snapshot.ReleaseCardData();
+            File.Delete(script);
+
+            Assert.AreEqual("y = 2\n", GameSnapshot.ReadAllText(script));
+        }
+
+        [Test]
+        public void AfterReleaseCardData_CardDataIsReadAgain_AndHasToBeWhatWasHashed() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            GameSnapshot.Install(snapshot);
+            snapshot.ReleaseCardData();
 
             Assert.AreEqual("<set/>", GameSnapshot.ReadAllText(PathOf("Sets/ABC/set.xml")));
 
@@ -289,11 +353,6 @@ namespace Octgn.Test.Library.Verification
 
             Assert.Throws<InvalidDataException>(() => GameSnapshot.ReadAllText(PathOf("Sets/ABC/set.xml")));
             Assert.Throws<InvalidDataException>(() => GameSnapshot.OpenRead(PathOf("Sets/ABC/set.xml")));
-        }
-
-        [Test]
-        public void Read_RefusesCardDataThatWasRemoved() {
-            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
 
             File.Delete(PathOf("Sets/ABC/set.xml"));
 

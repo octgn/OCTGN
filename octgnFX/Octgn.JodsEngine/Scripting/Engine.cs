@@ -127,8 +127,19 @@ namespace Octgn.Scripting
             }
             
             Log.Debug("Loading Scripts...");
-            foreach (var scriptPath in GameScriptPaths(workingDirectory))
+            // In the order the game declares them. A verified table reads each script from the
+            // copy that was hashed, so a script that was deleted since still runs.
+            foreach (var declaredPath in Program.GameEngine.Definition.Scripts)
             {
+                if (!DeclaredScript.IsAllowed(declaredPath))
+                {
+                    // The same in developer mode, so that a game can't depend on a script
+                    // that the players' tables would not run.
+                    Program.GameMess.Warning("Could not load script " + declaredPath + ": " + DeclaredScript.Rule + ".");
+                    continue;
+                }
+
+                var scriptPath = PythonFileSource.GameScriptPath(workingDirectory, declaredPath);
                 try
                 {
                     Log.DebugFormat("Loading Script {0}", scriptPath);
@@ -148,21 +159,6 @@ namespace Octgn.Scripting
                 }
             }
             Log.Debug("Scripts Loaded.");
-        }
-
-        /// <summary>
-        /// The scripts to run, in the order the game declares them. A verified table takes the
-        /// list from the game definition that was hashed, not from the files that are on disk
-        /// now, so a script that was deleted since still runs from its hashed copy. Developer
-        /// mode and a local table run the script files that are there.
-        /// </summary>
-        private static string[] GameScriptPaths(string gameDirectory)
-        {
-            var definition = Program.GameEngine.Definition;
-            if (GameSnapshot.Current == null)
-                return definition.GetScripts().Select(x => x.Path).ToArray();
-
-            return definition.Scripts.Select(x => PythonFileSource.GameScriptPath(gameDirectory, x)).ToArray();
         }
 
         /// <summary>

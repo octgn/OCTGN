@@ -148,6 +148,7 @@
     <Compile Include="DataNew\FileDB\VerifiedSearchIndexTests.cs" />
     <Compile Include="Library\XFileOpenTests.cs" />
     <Compile Include="Library\Verification\ClientFingerprintTests.cs" />
+    <Compile Include="Library\Verification\DeclaredScriptTests.cs" />
     <Compile Include="Library\Verification\GameManifestTests.cs" />
     <Compile Include="Library\Verification\GameSnapshotTests.cs" />
     <Compile Include="Library\Verification\VerificationTextTests.cs" />

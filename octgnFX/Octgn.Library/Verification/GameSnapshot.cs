@@ -11,15 +11,19 @@ namespace Octgn.Library.Verification
     /// runs is what was hashed, whatever happens to the files on disk afterwards.
     /// </summary>
     /// <remarks>
-    /// Scripts and the game definition are kept in memory. Card data is too large for that,
-    /// so it is read again when it is needed and refused if it no longer matches its hash.
+    /// Every file is read from disk once, when the snapshot is taken, and whoever loads it
+    /// gets those bytes. Scripts and the game definition are kept for as long as the snapshot
+    /// is. Card data is large and is loaded once, so its bytes are let go when the cards are
+    /// loaded, see <see cref="ReleaseCardData"/>.
     /// </remarks>
     public sealed class GameSnapshot
     {
         private static volatile GameSnapshot _current;
 
         private readonly string _root;
-        private readonly Dictionary<string, byte[]> _content;
+        // Never changed once it is here: releasing card data puts a smaller one in its place,
+        // so a reader on another thread always has a whole dictionary.
+        private volatile Dictionary<string, byte[]> _content;
         private readonly Lazy<HashSet<string>> _folders;
 
         private GameSnapshot(string root, GameManifest manifest, Dictionary<string, byte[]> content) {
@@ -55,7 +59,8 @@ namespace Octgn.Library.Verification
         public string Hash => Manifest.Hash;
 
         /// <summary>
-        /// Reads and hashes every file of the game folder that the game hash covers.
+        /// Reads and hashes every file of the game folder that the game hash covers, and keeps
+        /// what it read: each file is hashed and loaded from the same bytes.
         /// </summary>
         public static GameSnapshot Capture(string gameDirectory) {
             if (gameDirectory == null) throw new ArgumentNullException(nameof(gameDirectory));
@@ -70,18 +75,27 @@ namespace Octgn.Library.Verification
                 var path = GameManifest.CanonicalPath(file.Substring(root.Length));
                 if (!GameManifest.IsCovered(path)) continue;
 
-                if (GameManifest.IsKeptInMemory(path)) {
-                    var bytes = File.ReadAllBytes(file);
-                    content[path] = bytes;
-                    hashes.Add(new KeyValuePair<string, string>(path, GameManifest.HashBytes(bytes)));
-                } else {
-                    using (var stream = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) {
-                        hashes.Add(new KeyValuePair<string, string>(path, GameManifest.HashStream(stream)));
-                    }
-                }
+                var bytes = File.ReadAllBytes(file);
+                content[path] = bytes;
+                hashes.Add(new KeyValuePair<string, string>(path, GameManifest.HashBytes(bytes)));
             }
 
             return new GameSnapshot(root, GameManifest.Create(hashes), content);
+        }
+
+        /// <summary>
+        /// Lets go of the hashed card data, for when the cards have been loaded from it. The
+        /// scripts and the definition stay. Card data that is read after this comes from disk
+        /// again, and is refused if it is not what was hashed.
+        /// </summary>
+        public void ReleaseCardData() {
+            var content = _content;
+            var kept = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var file in content) {
+                if (!GameManifest.IsCardData(file.Key)) kept.Add(file.Key, file.Value);
+            }
+
+            if (kept.Count != content.Count) _content = kept;
         }
 
         /// <summary>
@@ -153,7 +167,9 @@ namespace Octgn.Library.Verification
         /// its own copy, so nothing it does to the bytes changes what the next reader gets.
         /// </summary>
         /// <exception cref="FileNotFoundException">The file was not there when the snapshot was taken.</exception>
-        /// <exception cref="InvalidDataException">The file changed since the snapshot was taken.</exception>
+        /// <exception cref="InvalidDataException">
+        /// The file is card data that was released, and it changed or was removed since the snapshot was taken.
+        /// </exception>
         public byte[] Read(string path) {
             bool kept;
             var bytes = Content(path, out kept);
@@ -182,6 +198,8 @@ namespace Octgn.Library.Verification
                 return bytes;
             }
 
+            // Only card data that was released gets here. Nothing reads it again once the cards
+            // are loaded, but if something does it still gets what was hashed, or nothing.
             try {
                 bytes = File.ReadAllBytes(path);
             } catch (FileNotFoundException ex) {

@@ -110,6 +110,22 @@
                 }
             }
         }
+
+        /// <summary>
+        /// Drops every cached object whose file the test picks, watched or not.
+        /// </summary>
+        internal void InvalidatePaths(Func<string, bool> isDropped)
+        {
+            lock (CacheLocker)
+            {
+                foreach (var path in Cache.Keys.Where(isDropped).ToArray())
+                {
+                    Cache[path].Dispose();
+                    Cache.Remove(path);
+                }
+            }
+        }
+
         public void InvalidateObject(object obj)
         {
             lock (CacheLocker)

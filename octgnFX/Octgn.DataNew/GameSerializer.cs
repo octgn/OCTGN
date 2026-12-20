@@ -1438,7 +1438,7 @@ namespace Octgn.DataNew
             //timer.Start();
             var ret = new Set();
             var directory = new FileInfo(fileName).Directory.FullName;
-            // When the game was verified this refuses card data that changed since it was hashed.
+            // When the game was verified this is the card data that was hashed, not the file.
             using (var fs = VerifiedGameFile.OpenRead(fileName))
             {
                 var settings = new XmlReaderSettings();

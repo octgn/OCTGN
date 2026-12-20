@@ -128,14 +128,16 @@ namespace Octgn.Test.Library.Verification
             Assert.AreEqual(expected, GameManifest.IsCovered(canonicalPath));
         }
 
-        [TestCase("definition.xml", true)]
-        [TestCase("scripts/actions.py", true)]
-        [TestCase("sets/abc/extra.py", true, Description = "A script is kept wherever it is")]
-        [TestCase("sets/abc/set.xml", false)]
-        [TestCase("sets/abc/cards/extra.xml", false)]
+        [TestCase("sets/abc/set.xml", true)]
+        [TestCase("sets/abc/cards/extra.xml", true)]
+        [TestCase("definition.xml", false)]
+        [TestCase("scripts/actions.py", false)]
+        [TestCase("sets/abc/extra.py", false, Description = "A script is a script wherever it is")]
         [TestCase("readme.txt", false, Description = "Not covered at all")]
-        public void IsKeptInMemory_KeepsTheDefinitionAndEveryPythonFile(string canonicalPath, bool expected) {
-            Assert.AreEqual(expected, GameManifest.IsKeptInMemory(canonicalPath));
+        [TestCase("", false)]
+        [TestCase(null, false)]
+        public void IsCardData_IsTheXmlUnderSets(string canonicalPath, bool expected) {
+            Assert.AreEqual(expected, GameManifest.IsCardData(canonicalPath));
         }
     }
 }
