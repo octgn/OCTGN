@@ -23,50 +23,79 @@ namespace Octgn.Test.Library.Verification
         private sealed class Feed : IPublishedGameSource
         {
             private readonly Dictionary<Guid, Dictionary<Version, string>> _games = new Dictionary<Guid, Dictionary<Version, string>>();
+            private readonly HashSet<Version> _preReleases = new HashSet<Version>();
 
             public string Name { get; set; } = "test feed";
+            // How often a package was asked for.
             public int Asked;
+            // How often the list of the feed was read.
+            public int Listed;
+            // The feed is down: neither its list nor a package can be read.
             public Exception Fails;
+            // Only packages can't be read.
+            public Exception DownloadFails;
             public bool NoDefinition;
+            // Holds up the packages, all of them or those of GateOnly.
             public ManualResetEventSlim Gate;
+            public Version[] GateOnly;
+            // Holds up the list.
+            public ManualResetEventSlim ListGate;
+            // What the list says, when that is not what the feed has.
+            public KeyValuePair<Guid, Version>[] StaleList;
             public Version LastVersion;
 
-            public Feed Publish(Guid gameId, Version version, string script)
+            public Feed Publish(Guid gameId, Version version, string script, bool preRelease = false)
             {
-                if (!_games.ContainsKey(gameId)) _games[gameId] = new Dictionary<Version, string>();
-                _games[gameId][version] = script;
+                lock (_games)
+                {
+                    if (!_games.ContainsKey(gameId)) _games[gameId] = new Dictionary<Version, string>();
+                    _games[gameId][version] = script;
+                    if (preRelease) _preReleases.Add(version); else _preReleases.Remove(version);
+                }
                 return this;
             }
 
-            public bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files)
+            public IEnumerable<KeyValuePair<Guid, Version>> List()
+            {
+                Interlocked.Increment(ref Listed);
+
+                if (ListGate != null) ListGate.Wait();
+                if (Fails != null) throw Fails;
+                if (StaleList != null) return StaleList;
+
+                lock (_games)
+                {
+                    return _games.SelectMany(game => game.Value.Keys.Select(version => new KeyValuePair<Guid, Version>(game.Key, version))).ToArray();
+                }
+            }
+
+            public bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files, out bool preRelease)
             {
                 Interlocked.Increment(ref Asked);
                 LastVersion = version;
                 files = null;
+                preRelease = false;
 
-                if (Gate != null) Gate.Wait();
+                if (Gate != null && (GateOnly == null || GateOnly.Contains(version))) Gate.Wait();
                 if (Fails != null) throw Fails;
+                if (DownloadFails != null) throw DownloadFails;
 
-                Dictionary<Version, string> versions;
-                if (!_games.TryGetValue(gameId, out versions)) return false;
+                lock (_games)
+                {
+                    Dictionary<Version, string> versions;
+                    if (!_games.TryGetValue(gameId, out versions)) return false;
 
-                string script;
-                if (versions.TryGetValue(version, out script)) files = Package(script, NoDefinition);
+                    // Like a real feed, which has 1.2 when it is asked for 1.2.0.0.
+                    foreach (var published in versions)
+                    {
+                        if (PublishedGameCatalog.Normalize(published.Key) != PublishedGameCatalog.Normalize(version)) continue;
 
-                return true;
-            }
+                        files = Package(published.Value, NoDefinition);
+                        preRelease = _preReleases.Contains(published.Key);
+                    }
 
-            public int Listed;
-            public Exception ListFails;
-
-            public IEnumerable<Version> Versions(Guid gameId)
-            {
-                Interlocked.Increment(ref Listed);
-
-                if (ListFails != null) throw ListFails;
-
-                Dictionary<Version, string> versions;
-                return _games.TryGetValue(gameId, out versions) ? versions.Keys.ToArray() : new Version[0];
+                    return true;
+                }
             }
         }
 
@@ -120,10 +149,10 @@ namespace Octgn.Test.Library.Verification
         [Test]
         public void ShortAndLongFormOfAVersion_AreTheSameVersion()
         {
-            var feed = new Feed().Publish(GameId, new Version(1, 2, 0, 0), "one");
+            var feed = new Feed().Publish(GameId, new Version(1, 2), "one");
             var catalog = new PublishedGameCatalog(new[] { feed });
 
-            Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, new Version(1, 2)).Status);
+            Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, new Version(1, 2, 0, 0)).Status, "The feed lists it as 1.2");
             Assert.AreEqual(new Version(1, 2, 0, 0), feed.LastVersion);
             Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, new Version(1, 2, 0)).Status);
             Assert.AreEqual(1, feed.Asked, "The second question is answered from memory");
@@ -144,6 +173,7 @@ namespace Octgn.Test.Library.Verification
 
             Assert.AreEqual(FingerprintOf("one"), catalog.Lookup(GameId, V1).Fingerprint);
             Assert.AreEqual(1, feed.Asked);
+            Assert.AreEqual(1, feed.Listed);
         }
 
         [Test]
@@ -161,6 +191,7 @@ namespace Octgn.Test.Library.Verification
 
                 Assert.AreEqual(FingerprintOf("one"), restarted.Lookup(GameId, V1).Fingerprint);
                 Assert.AreEqual(0, down.Asked);
+                Assert.AreEqual(0, down.Listed);
             }
             finally
             {
@@ -169,7 +200,7 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void GameThatIsNotOnAnyFeed_IsNone_AndThatIsRemembered()
+        public void GameThatIsNotOnAnyFeed_IsNone_UntilTheListIsReadAgain()
         {
             var clock = new Clock();
             var feed = new Feed();
@@ -177,12 +208,36 @@ namespace Octgn.Test.Library.Verification
 
             Assert.AreEqual(PublishedGameStatus.None, catalog.Lookup(GameId, V1).Status);
             Assert.AreEqual(PublishedGameStatus.None, catalog.Lookup(GameId, V1).Status);
-            Assert.AreEqual(1, feed.Asked);
+            Assert.AreEqual(1, feed.Listed);
+            Assert.AreEqual(0, feed.Asked, "The list says it is not there, so no package is asked for");
 
-            clock.Now += catalog.NotPublishedLifetime + TimeSpan.FromSeconds(1);
             feed.Publish(GameId, V1, "one");
+            Assert.AreEqual(PublishedGameStatus.None, catalog.Lookup(GameId, V1).Status, "The list is kept for a while");
+
+            clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
 
             Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
+            Assert.AreEqual(2, feed.Listed);
+        }
+
+        [Test]
+        public void MadeUpGames_AreAnsweredFromTheList_WithoutAskingTheFeed()
+        {
+            var feed = new Feed().Publish(GameId, V1, "one");
+            var catalog = new PublishedGameCatalog(new[] { feed }) { HostLookupLimit = 2 };
+
+            Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
+
+            // Somebody asks for tables of games that don't exist, as fast as they can.
+            for (var i = 0; i < 500; i++)
+            {
+                var lookup = catalog.LookupAsync(Guid.NewGuid(), V1, TimeSpan.Zero, "somebody");
+                Assert.IsTrue(lookup.IsCompleted, "Answered on the spot");
+                Assert.AreEqual(PublishedGameStatus.None, lookup.Result.Status);
+            }
+
+            Assert.AreEqual(1, feed.Listed, "The feed was not asked about any of them");
+            Assert.AreEqual(1, feed.Asked);
         }
 
         [Test]
@@ -194,13 +249,32 @@ namespace Octgn.Test.Library.Verification
 
             Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
             Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
-            Assert.AreEqual(1, feed.Asked);
+            Assert.AreEqual(1, feed.Listed);
+            Assert.AreEqual(0, feed.Asked);
 
-            // It is published a moment later, and players host it right away.
+            // It is published a moment later, and players host it soon after.
             feed.Publish(GameId, V2, "two");
-            clock.Now += catalog.UnknownVersionLifetime + TimeSpan.FromSeconds(1);
+            clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
 
             Assert.AreEqual(FingerprintOf("two"), catalog.Lookup(GameId, V2).Fingerprint);
+        }
+
+        [Test]
+        public void VersionTheListHas_AndTheFeedDoesNot_IsUnknownVersion_AndNotAskedForEveryTable()
+        {
+            var clock = new Clock();
+            var feed = new Feed().Publish(GameId, V1, "one");
+            feed.StaleList = new[] { new KeyValuePair<Guid, Version>(GameId, V1), new KeyValuePair<Guid, Version>(GameId, V2) };
+            var catalog = new PublishedGameCatalog(new[] { feed }, clock.Read);
+
+            Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
+            Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
+            Assert.AreEqual(1, feed.Asked);
+
+            clock.Now += catalog.UnknownVersionLifetime + TimeSpan.FromSeconds(1);
+
+            Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
+            Assert.AreEqual(2, feed.Asked);
         }
 
         [Test]
@@ -218,7 +292,23 @@ namespace Octgn.Test.Library.Verification
             feed.Fails = null;
 
             Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
+            Assert.AreEqual(2, feed.Listed);
+            Assert.AreEqual(1, feed.Asked);
+        }
+
+        [Test]
+        public void PackageThatCannotBeDownloaded_IsUnavailable_AndIsAskedForAgainNextTime()
+        {
+            var feed = new Feed { DownloadFails = new IOException("download failed") }.Publish(GameId, V1, "one");
+            var catalog = new PublishedGameCatalog(new[] { feed });
+
+            Assert.AreEqual(PublishedGameStatus.Unavailable, catalog.Lookup(GameId, V1).Status);
+
+            feed.DownloadFails = null;
+
+            Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
             Assert.AreEqual(2, feed.Asked);
+            Assert.AreEqual(1, feed.Listed, "The list was read, and is still good");
         }
 
         [Test]
@@ -239,7 +329,7 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void PackageThatIsNotAGame_IsNone_AndReported()
+        public void PackageThatIsNotAGame_IsNone_AndReported_AndNotDownloadedForEveryTable()
         {
             var feed = new Feed { NoDefinition = true }.Publish(GameId, V1, "one");
             var catalog = new PublishedGameCatalog(new[] { feed });
@@ -247,7 +337,9 @@ namespace Octgn.Test.Library.Verification
             catalog.Problem += (message, exception) => problems++;
 
             Assert.AreEqual(PublishedGameStatus.None, catalog.Lookup(GameId, V1).Status);
+            Assert.AreEqual(PublishedGameStatus.None, catalog.Lookup(GameId, V1).Status);
             Assert.AreEqual(1, problems);
+            Assert.AreEqual(1, feed.Asked);
         }
 
         [Test]
@@ -259,8 +351,8 @@ namespace Octgn.Test.Library.Verification
 
             Assert.AreEqual(PublishedGameStatus.UnknownVersion, catalog.Lookup(GameId, V2).Status);
 
-            // The answer is too old to go by, and the feed can't be asked again.
-            clock.Now += catalog.UnknownVersionLifetime + TimeSpan.FromSeconds(1);
+            // The list is too old to go by, and the feed can't be asked again.
+            clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
             feed.Fails = new IOException("feed is down");
 
             Assert.AreEqual(PublishedGameStatus.Unavailable, catalog.Lookup(GameId, V2).Status);
@@ -274,7 +366,7 @@ namespace Octgn.Test.Library.Verification
             var catalog = new PublishedGameCatalog(new[] { first, second });
 
             Assert.AreEqual(FingerprintOf("one"), catalog.Lookup(GameId, V1).Fingerprint);
-            Assert.AreEqual(1, first.Asked);
+            Assert.AreEqual(0, first.Asked, "Its list says it does not have the game");
             Assert.AreEqual(1, second.Asked);
         }
 
@@ -308,6 +400,94 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
+        public void NoFeeds_StillAnswersFromTheIndex()
+        {
+            var index = new PublishedGameIndex();
+            new PublishedGameCatalog(new[] { new Feed().Publish(GameId, V1, "one") }, null, index).Lookup(GameId, V1);
+
+            // The feeds are taken out of the settings. What was worked out stays in use.
+            var catalog = new PublishedGameCatalog(new IPublishedGameSource[0], null, index);
+
+            Assert.AreEqual(FingerprintOf("one"), catalog.Lookup(GameId, V1).Fingerprint);
+        }
+
+        [Test]
+        public void PreRelease_IsCheckedAgainst_ButNotKeptForGood()
+        {
+            var clock = new Clock();
+            var index = new PublishedGameIndex();
+            var feed = new Feed().Publish(GameId, V1, "the beta", true);
+            var catalog = new PublishedGameCatalog(new[] { feed }, clock.Read, index);
+
+            Assert.AreEqual(FingerprintOf("the beta"), catalog.Lookup(GameId, V1).Fingerprint, "It is what players have for now");
+            Assert.AreEqual(FingerprintOf("the beta"), catalog.Lookup(GameId, V1).Fingerprint);
+            Assert.AreEqual(1, feed.Asked, "Not downloaded for every table");
+            Assert.AreEqual(0, index.Count, "The final package may have other files");
+
+            // The final package comes out, with other files.
+            feed.Publish(GameId, V1, "the final package");
+            clock.Now += catalog.PreReleaseLifetime + TimeSpan.FromSeconds(1);
+
+            Assert.AreEqual(FingerprintOf("the final package"), catalog.Lookup(GameId, V1).Fingerprint);
+            Assert.AreEqual(1, index.Count, "And that one is kept for good");
+
+            clock.Now += TimeSpan.FromDays(365);
+            Assert.AreEqual(FingerprintOf("the final package"), catalog.Lookup(GameId, V1).Fingerprint);
+            Assert.AreEqual(2, feed.Asked);
+        }
+
+        [Test]
+        public void OneHost_StartsOnlyAFewLookupsAMinute()
+        {
+            var clock = new Clock();
+            var feed = new Feed { DownloadFails = new IOException("download failed") };
+            var versions = Enumerable.Range(1, 8).Select(x => new Version(1, x, 0, 0)).ToArray();
+            foreach (var version in versions) feed.Publish(GameId, version, "version " + version);
+            var catalog = new PublishedGameCatalog(new[] { feed }, clock.Read) { TroubleLifetime = TimeSpan.Zero };
+
+            Func<Version, string, PublishedGameStatus> ask = (version, host) =>
+            {
+                var lookup = catalog.LookupAsync(GameId, version, TimeSpan.FromSeconds(30), host);
+                Assert.IsTrue(lookup.Wait(TimeSpan.FromSeconds(10)));
+                return lookup.Result.Status;
+            };
+
+            for (var i = 0; i < 5; i++) Assert.AreEqual(PublishedGameStatus.Unavailable, ask(versions[i], "one host"));
+            Assert.AreEqual(5, feed.Asked);
+
+            Assert.AreEqual(PublishedGameStatus.Busy, ask(versions[5], "one host"), "The sixth within a minute is told to try again");
+            Assert.AreEqual(5, feed.Asked, "And starts nothing");
+
+            Assert.AreEqual(PublishedGameStatus.Unavailable, ask(versions[5], "another host"), "Each host counts for itself");
+            Assert.AreEqual(6, feed.Asked);
+
+            clock.Now += catalog.HostLookupWindow + TimeSpan.FromSeconds(1);
+
+            Assert.AreEqual(PublishedGameStatus.Unavailable, ask(versions[6], "one host"), "A minute later the host may again");
+            Assert.AreEqual(7, feed.Asked);
+        }
+
+        [Test]
+        public void OneHost_IsNeverHeldBack_ForGamesThatNeedNoLookup()
+        {
+            var feed = new Feed().Publish(GameId, V1, "one");
+            var catalog = new PublishedGameCatalog(new[] { feed }) { HostLookupLimit = 1 };
+
+            for (var i = 0; i < 20; i++)
+            {
+                var lookup = catalog.LookupAsync(GameId, V1, TimeSpan.FromSeconds(30), "one host");
+                Assert.IsTrue(lookup.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.Known, lookup.Result.Status, "Kept in the index after the first");
+
+                lookup = catalog.LookupAsync(GameId, V2, TimeSpan.FromSeconds(30), "one host");
+                Assert.IsTrue(lookup.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.UnknownVersion, lookup.Result.Status, "Answered by the list");
+            }
+
+            Assert.AreEqual(1, feed.Asked);
+        }
+
+        [Test]
         public void SlowFeed_IsNotWaitedForLongerThanAsked_AndTheAnswerIsThereForTheNextTry()
         {
             using (var gate = new ManualResetEventSlim(false))
@@ -334,6 +514,38 @@ namespace Octgn.Test.Library.Verification
 
                 Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
                 Assert.AreEqual(1, feed.Asked);
+            }
+        }
+
+        [Test]
+        public void FeedWhoseListHangs_IsUnavailable_AndSoIsTheLineBehindIt()
+        {
+            using (var gate = new ManualResetEventSlim(false))
+            {
+                var feed = new Feed { ListGate = gate }.Publish(GameId, V1, "one").Publish(GameId, V2, "two");
+                var catalog = new PublishedGameCatalog(new[] { feed }, null, null, 1);
+
+                // One lookup has its turn and waits for the list of the feed.
+                var patient = catalog.LookupAsync(GameId, V1, TimeSpan.FromSeconds(30));
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref feed.Listed) == 1, TimeSpan.FromSeconds(10)));
+
+                var first = catalog.LookupAsync(GameId, V1, TimeSpan.FromMilliseconds(50));
+                Assert.IsTrue(first.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.Unavailable, first.Result.Status, "The table opens, and its players are compared with the host");
+
+                var behind = catalog.LookupAsync(GameId, V2, TimeSpan.FromMilliseconds(50));
+                Assert.IsTrue(behind.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.Unavailable, behind.Result.Status, "Nobody is told to try again in a moment while a feed hangs");
+
+                var others = catalog.LookupOtherVersionsAsync(GameId, V1, TimeSpan.FromSeconds(30));
+                Assert.IsTrue(others.Wait(TimeSpan.FromSeconds(10)), "A feed in trouble is not waited for");
+
+                gate.Set();
+
+                Assert.IsTrue(patient.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.Known, patient.Result.Status);
+                Assert.IsTrue(SpinWait.SpinUntil(() => catalog.LookupAsync(GameId, V2, TimeSpan.FromSeconds(5)).Result.Status == PublishedGameStatus.Known, TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(1, feed.Listed, "Everybody shared one read of the list");
             }
         }
 
@@ -365,6 +577,7 @@ namespace Octgn.Test.Library.Verification
                 Assert.IsTrue(Task.WaitAll(lookups, TimeSpan.FromSeconds(10)));
                 Assert.IsTrue(lookups.All(x => x.Result.Status == PublishedGameStatus.Known));
                 Assert.AreEqual(1, feed.Asked);
+                Assert.AreEqual(1, feed.Listed);
             }
         }
 
@@ -399,6 +612,7 @@ namespace Octgn.Test.Library.Verification
         private static readonly Version V10 = new Version(1, 0, 0, 0);
         private static readonly Version V11 = new Version(1, 1, 0, 0);
         private static readonly Version V12 = new Version(1, 2, 0, 0);
+        private static readonly Version V13 = new Version(1, 3, 0, 0);
 
         private static PublishedVersions Others(PublishedGameCatalog catalog, Version version, double seconds = 30)
         {
@@ -425,7 +639,7 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void OtherVersions_TheFeedIsAskedWhichVersionsThereAre_OnceInAWhile()
+        public void OtherVersions_TheListOfTheFeedIsRead_OnceInAWhile()
         {
             var clock = new Clock();
             var feed = new Feed().Publish(GameId, V10, "1.0").Publish(GameId, V11, "1.1");
@@ -438,7 +652,7 @@ namespace Octgn.Test.Library.Verification
 
             // A new version comes out. Tables that open a little later know it.
             feed.Publish(GameId, V12, "1.2");
-            clock.Now += catalog.VersionListLifetime + TimeSpan.FromSeconds(1);
+            clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
 
             CollectionAssert.AreEqual(new[] { V11, V12 }, Others(catalog, V10).Versions.ToArray());
             Assert.AreEqual(2, feed.Listed);
@@ -456,11 +670,26 @@ namespace Octgn.Test.Library.Verification
             Assert.AreEqual(1, Others(catalog, V10).Count);
 
             feed.Fails = new IOException("down");
-            feed.ListFails = new IOException("down");
             clock.Now += TimeSpan.FromDays(30);
 
             Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V10).Status);
             CollectionAssert.AreEqual(new[] { V11 }, Others(catalog, V10).Versions.ToArray());
+        }
+
+        [Test]
+        public void OtherVersions_AFeedThatIsDown_TakesNothingAwayFromWhatAnotherFeedHas()
+        {
+            var down = new Feed { Name = "first", Fails = new IOException("down") };
+            var healthy = new Feed { Name = "second" }.Publish(GameId, V10, "1.0").Publish(GameId, V11, "1.1").Publish(GameId, V12, "1.2");
+
+            foreach (var feeds in new[] { new[] { down, healthy }, new[] { healthy, down } })
+            {
+                var catalog = new PublishedGameCatalog(feeds);
+
+                Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V10).Status);
+                CollectionAssert.AreEqual(new[] { V11, V12 }, Others(catalog, V10).Versions.ToArray(),
+                    "Players with these versions are let in, whichever feed is down");
+            }
         }
 
         [Test]
@@ -490,6 +719,71 @@ namespace Octgn.Test.Library.Verification
             var catalog = new PublishedGameCatalog(new[] { feed, broken });
 
             Assert.AreEqual(0, Others(catalog, V10).Count);
+        }
+
+        [Test]
+        public void OtherVersions_HaveALineOfTheirOwn_AndTakeNoTurnFromATable()
+        {
+            var otherGame = Guid.Parse("5d1b5f0c-4b0b-4d0a-9d55-0e3b4f1f6a11");
+
+            using (var gate = new ManualResetEventSlim(false))
+            {
+                var slow = new Feed { Name = "first", Gate = gate }.Publish(GameId, V10, "1.0").Publish(GameId, V11, "1.1").Publish(GameId, V12, "1.2").Publish(GameId, V13, "1.3");
+                slow.GateOnly = new[] { V11, V12, V13 };
+                var fast = new Feed { Name = "second" }.Publish(otherGame, V1, "another game");
+                // One table lookup at a time, so a single turn taken would show.
+                var catalog = new PublishedGameCatalog(new[] { slow, fast }, null, null, 1);
+
+                Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V10).Status);
+                Assert.AreEqual(0, Others(catalog, V10, 0.05).Count, "The other versions are being downloaded");
+
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref slow.Asked) == 1 + PublishedGameCatalog.BackgroundLookups, TimeSpan.FromSeconds(10)));
+                Thread.Sleep(300);
+                Assert.AreEqual(1 + PublishedGameCatalog.BackgroundLookups, Volatile.Read(ref slow.Asked), "Only a few of them at a time");
+
+                // A table of another game is asked for meanwhile, and is not kept waiting.
+                var table = catalog.LookupAsync(otherGame, V1, TimeSpan.FromSeconds(30), "a host");
+                Assert.IsTrue(table.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(PublishedGameStatus.Known, table.Result.Status);
+
+                gate.Set();
+
+                Assert.IsTrue(SpinWait.SpinUntil(() => Others(catalog, V10, 5).Count == 3, TimeSpan.FromSeconds(10)));
+            }
+        }
+
+        [Test]
+        public void OtherVersion_ThatATableAsksFor_MovesToTheLineOfTheTables()
+        {
+            using (var gate = new ManualResetEventSlim(false))
+            {
+                var clock = new Clock();
+                var feed = new Feed { Gate = gate }.Publish(GameId, V10, "1.0").Publish(GameId, V12, "1.2").Publish(GameId, V13, "1.3");
+                feed.GateOnly = new[] { V12, V13 };
+                var catalog = new PublishedGameCatalog(new[] { feed }, clock.Read);
+
+                // Two downloads nobody waits for hang, and so both turns of their line are taken.
+                Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V10).Status);
+                Assert.AreEqual(0, Others(catalog, V10, 0.05).Count);
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref feed.Asked) == 3, TimeSpan.FromSeconds(10)));
+
+                // 1.1 comes out. The next table of 1.0 has it looked up, behind those two.
+                feed.Publish(GameId, V11, "1.1");
+                clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
+                Assert.AreEqual(0, Others(catalog, V10, 1).Count);
+                Assert.AreEqual(2, feed.Listed);
+                Assert.AreEqual(3, Volatile.Read(ref feed.Asked), "It waits for its turn");
+
+                // A host opens a table of 1.1.
+                var table = catalog.LookupAsync(GameId, V11, TimeSpan.FromSeconds(30), "a host");
+                Assert.IsTrue(table.Wait(TimeSpan.FromSeconds(10)), "It does not wait behind the downloads nobody waits for");
+                Assert.AreEqual(FingerprintOf("1.1"), table.Result.Fingerprint);
+
+                gate.Set();
+
+                Assert.IsTrue(SpinWait.SpinUntil(() => Others(catalog, V10, 5).Count == 3, TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(4, feed.Asked, "Each version was downloaded once");
+            }
         }
 
         [Test]
@@ -560,14 +854,14 @@ namespace Octgn.Test.Library.Verification
 
                 // The feed is back, and answers a lookup.
                 feed.Fails = null;
+                var third = new Version(3, 0, 0, 0);
+                feed.Publish(GameId, third, "three");
                 Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V1).Status);
 
                 // From here on a lookup that waits for its turn is waiting, nothing worse.
                 gate.Reset();
-                var third = new Version(3, 0, 0, 0);
-                feed.Publish(GameId, third, "three");
                 var atTheFeed = Task.Run(() => catalog.Lookup(GameId, V2));
-                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref feed.Asked) == 3, TimeSpan.FromSeconds(10)));
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref feed.Asked) == 2, TimeSpan.FromSeconds(10)));
 
                 var waiting = catalog.LookupAsync(GameId, third, TimeSpan.FromMilliseconds(50));
                 Assert.IsTrue(waiting.Wait(TimeSpan.FromSeconds(10)));

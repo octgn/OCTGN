@@ -63,6 +63,9 @@ namespace Octgn
         public Service(IPAddress hostIp, int port, string gameServerUserId)
         {
             _port = port;
+            // How long the answer to a request that is passed on is waited for. The hosting
+            // service can take up to 16 seconds to open a table, and the clients wait 20.
+            ConnectionBase.WaitForResponseTimeout = TimeSpan.FromSeconds(20);
             var endpoint = new IPEndPoint(hostIp, _port);
             _server = new Server(new TcpListener(endpoint, _handshaker), new XmlSerializer());
             _server.Attach(new Hosting(_server, gameServerUserId));

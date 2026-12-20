@@ -42,7 +42,7 @@ namespace Octgn.Online.GameService
         }
 
         /// <summary>
-        /// Asks every feed one question in the background, so that the slow first connection
+        /// Reads the list of every feed in the background, so that the slow first connection
         /// to a feed is paid for when the service starts and not by the first host.
         /// </summary>
         public static void WarmUp() {
@@ -113,7 +113,8 @@ namespace Octgn.Online.GameService
                 Version version;
                 if (!Version.TryParse(game.GameVersion, out version)) return PublishedGame.None;
 
-                var published = await _catalog.Value.LookupAsync(game.GameId, version, patience);
+                // Whoever asks is named, so that one host can't fill the line of lookups.
+                var published = await _catalog.Value.LookupAsync(game.GameId, version, patience, game.HostUser?.Id);
 
                 Log.Info($"Published copy of {game.GameName} ({game.GameId}) {version}: {published}");
 
@@ -179,8 +180,9 @@ namespace Octgn.Online.GameService
 
         public string Name { get; }
 
-        public bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files) {
+        public bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files, out bool preRelease) {
             files = null;
+            preRelease = false;
 
             // A game package has the id of the game as its package id.
             var packages = _repository.FindPackagesById(gameId.ToString()).ToArray();
@@ -189,6 +191,7 @@ namespace Octgn.Online.GameService
             var package = Pick(packages, version);
 
             if (package != null) {
+                preRelease = !string.IsNullOrEmpty(package.Version.SpecialVersion);
                 files = package.GetFiles()
                     .Select(file => new KeyValuePair<string, Func<Stream>>(file.Path, file.GetStream))
                     .ToArray();
@@ -212,8 +215,19 @@ namespace Octgn.Online.GameService
                 .FirstOrDefault();
         }
 
-        public IEnumerable<Version> Versions(Guid gameId) {
-            return _repository.FindPackagesById(gameId.ToString()).ToArray().Select(x => x.Version.Version).ToArray();
+        /// <summary>
+        /// Everything on the feed, read the way the OCTGN client reads a feed to show its
+        /// games. A package whose id is not the id of a game is left out.
+        /// </summary>
+        public IEnumerable<KeyValuePair<Guid, Version>> List() {
+            var games = new List<KeyValuePair<Guid, Version>>();
+
+            foreach (var package in _repository.GetPackages().ToArray()) {
+                Guid gameId;
+                if (Guid.TryParse(package.Id, out gameId)) games.Add(new KeyValuePair<Guid, Version>(gameId, package.Version.Version));
+            }
+
+            return games;
         }
     }
 }

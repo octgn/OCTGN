@@ -10,3 +10,8 @@ The official servers now remember each published game version once it has been c
 When the official servers are too busy to check the published version of a game in time, the host is asked to try again in a moment and the host's other table stays open until then; when the game feed can't be reached the table opens and its players are compared with the host instead - Kelly E
 Players with different minor versions of a game can still share a table on the official servers: each player is checked against the published files of the version they have, and the message a refused player gets now names their version and says what to do - Kelly E
 When a game feed holds both a pre-release and the final package of a game version, the official servers check against the final one, which is the one OCTGN installs - Kelly E
+The official servers now read each game feed's list of games every two minutes, so a table of a game or version that isn't published opens without asking the feed about it, and one host can start at most 5 new published version checks a minute - Kelly E
+A game version that is only published as a pre-release is still checked against, but the official servers no longer remember it for good, so the final package takes over once it is out - Kelly E
+The official servers now fetch the other versions of a game in a line of their own, so they never hold up a new table, and a game feed that is down no longer hides the versions another feed has - Kelly E
+OCTGN now waits 20 seconds instead of 15 for the answer when you host a game online - Kelly E
+The host game dialog no longer accepts a password with line breaks or other invisible characters in it - Kelly E

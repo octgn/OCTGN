@@ -116,6 +116,20 @@ namespace Octgn.Test.Server
         }
 
         [Test]
+        public void IsSingleLine_IsTrue_OnlyForWhatReachesTheServerUnchanged() {
+            foreach (var value in new[] { null, "", "secret", "with \"quotes\" and \\ in it", "caf\u00e9 \u4e2d\u6587" }) {
+                Assert.IsTrue(ServerArguments.IsSingleLine(value), value);
+                Assert.AreEqual(value ?? string.Empty, ServerArguments.SingleLine(value));
+            }
+
+            // A password like these would be another password on the server.
+            foreach (var value in new[] { "two\nlines", "two\r\nlines", "a\tb", "a\u2028b", "a\u2029b", "a\0b", "\u2028" }) {
+                Assert.IsFalse(ServerArguments.IsSingleLine(value), value);
+                Assert.AreNotEqual(value, ServerArguments.SingleLine(value));
+            }
+        }
+
+        [Test]
         public void AValueThatIsMissing_IsAnEmptyValue() {
             CollectionAssert.AreEqual(new[] { "-password=" }, SplitByTheWindowsRules(ServerArguments.Option("password", null)));
         }

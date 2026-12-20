@@ -40,7 +40,8 @@ namespace Octgn.Online.GameService
 
         /// <summary>
         /// The package feeds whose games count as published, separated by ';'. Tables of a game
-        /// found there are checked against the published package. An empty value turns the check off.
+        /// found there are checked against the published package. With an empty value no feed is
+        /// asked. The versions that are in the index already are still checked.
         /// </summary>
         public string[] PublishedGameFeeds {
             get {
@@ -69,8 +70,9 @@ namespace Octgn.Online.GameService
         /// <summary>
         /// How long a host waits for the published package to be looked up. When that is not
         /// enough the table is not started and the host is asked to try again, while the lookup
-        /// carries on. A host's OCTGN gives up on its request after 15 seconds, and the table
-        /// has to start in that time too, so this has to stay well below that.
+        /// carries on. A host's OCTGN gives up on its request after 20 seconds, and the table
+        /// has up to 6 seconds to start after the lookup, so the two together have to stay
+        /// below that.
         /// </summary>
         public double PublishedGameLookupSeconds {
             get {

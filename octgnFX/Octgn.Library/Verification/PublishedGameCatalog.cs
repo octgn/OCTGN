@@ -15,27 +15,33 @@ namespace Octgn.Library.Verification
         string Name { get; }
 
         /// <summary>
+        /// Every game the source has, in every version: one entry per game and version.
+        /// </summary>
+        /// <exception cref="Exception">The source could not be read.</exception>
+        IEnumerable<KeyValuePair<Guid, Version>> List();
+
+        /// <summary>
         /// Looks for one version of a game.
         /// </summary>
         /// <param name="files">
         /// Every file of the package of that version: its path inside the package and a way to
         /// open it. Null when the source has the game, but not in that version.
         /// </param>
+        /// <param name="preRelease">
+        /// True when the package that was found is a pre-release of that version, such as
+        /// 1.2.0-beta, so a final package with other files may still follow.
+        /// </param>
         /// <returns>False when the source doesn't have the game in any version.</returns>
         /// <exception cref="Exception">The source could not be read.</exception>
-        bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files);
-
-        /// <summary>
-        /// Every version of a game the source has. None when it doesn't have the game.
-        /// </summary>
-        /// <exception cref="Exception">The source could not be read.</exception>
-        IEnumerable<Version> Versions(Guid gameId);
+        bool TryFind(Guid gameId, Version version, out IEnumerable<KeyValuePair<string, Func<Stream>>> files, out bool preRelease);
     }
 
     /// <summary>
     /// Works out the published hash of game versions. A hash that was worked out is kept for
-    /// good in a <see cref="PublishedGameIndex"/>, so a package is downloaded once. Only a few
-    /// lookups run at a time, and the others wait their turn.
+    /// good in a <see cref="PublishedGameIndex"/>, so a package is downloaded once. What each
+    /// source has is read as one list and kept for a short while, so a game or a version that
+    /// is not published is answered without asking the source about it. Only a few lookups
+    /// run at a time, and the others wait their turn.
     /// A lookup that gets no answer says which of two things happened, because they call for
     /// different things. <see cref="PublishedGame.Busy"/>: it is still waiting for its turn,
     /// so asking again in a moment helps. <see cref="PublishedGame.Unavailable"/>: the feeds
@@ -54,11 +60,16 @@ namespace Octgn.Library.Verification
             public Task<PublishedGame> Task;
             // Set once the lookup has its turn and asks the feeds.
             public volatile bool AtTheFeeds;
+            // True while the lookup waits or runs in the line of the lookups no table waits for.
+            public bool Background;
+            // Cancelled when a table asks for a lookup that waits in that line. Never disposed:
+            // it may be cancelled after the lookup has finished, and it holds nothing.
+            public CancellationTokenSource Promoted;
         }
 
-        private sealed class VersionList
+        private sealed class FeedList
         {
-            public Version[] Versions;
+            public Dictionary<Guid, HashSet<Version>> Games;
             public DateTime Expires;
         }
 
@@ -75,20 +86,36 @@ namespace Octgn.Library.Verification
         /// </summary>
         public const int MaxWaitingLookups = 256;
 
+        /// <summary>
+        /// How many of the lookups no table waits for run at the same time. Those are the
+        /// other versions of a game, which are looked up when a table of the game opens. They
+        /// have a line of their own, so that they never take a turn from a table.
+        /// </summary>
+        public const int BackgroundLookups = 2;
+
+        /// <summary>
+        /// How many lookups no table waits for may wait for their turn.
+        /// </summary>
+        public const int MaxWaitingBackgroundLookups = 128;
+
         private readonly object _lock = new object();
         private readonly IPublishedGameSource[] _sources;
         private readonly Func<DateTime> _now;
         private readonly PublishedGameIndex _index;
         private readonly SemaphoreSlim _turns;
+        private readonly SemaphoreSlim _backgroundTurns = new SemaphoreSlim(BackgroundLookups, BackgroundLookups);
         private readonly int _runningLookups;
 
-        // What is known not to be published, for a while. What is published is in the index.
+        // Answers that are kept for a while and not for good: what turned out not to be
+        // published although a source listed it, and what is only published as a pre-release.
         private readonly Dictionary<string, Entry> _entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
         private readonly Dictionary<string, Running> _running = new Dictionary<string, Running>(StringComparer.Ordinal);
-        // Which versions of a game the feeds have, for a while, and the questions about that
-        // which are running.
-        private readonly Dictionary<Guid, VersionList> _versionLists = new Dictionary<Guid, VersionList>();
-        private readonly Dictionary<Guid, Task<Version[]>> _listing = new Dictionary<Guid, Task<Version[]>>();
+        private int _backgroundRunning;
+        // What each source has, for a while, and the reads of that which are running.
+        private readonly FeedList[] _lists;
+        private readonly Task<FeedList>[] _listing;
+        // When each host started lookups lately.
+        private readonly Dictionary<string, Queue<DateTime>> _hostLookups = new Dictionary<string, Queue<DateTime>>(StringComparer.Ordinal);
         // Until when the feeds are taken to be in trouble: one failed, or took too long.
         private DateTime _troubleUntil = DateTime.MinValue;
 
@@ -98,6 +125,8 @@ namespace Octgn.Library.Verification
             if (runningLookups < 1) throw new ArgumentOutOfRangeException(nameof(runningLookups));
 
             _sources = new List<IPublishedGameSource>(sources).ToArray();
+            _lists = new FeedList[_sources.Length];
+            _listing = new Task<FeedList>[_sources.Length];
             _now = now ?? (() => DateTime.UtcNow);
             _index = index ?? new PublishedGameIndex();
             _runningLookups = runningLookups;
@@ -105,21 +134,40 @@ namespace Octgn.Library.Verification
         }
 
         /// <summary>
-        /// How long "this version isn't published" is trusted. Short, because a version that was
-        /// published a moment ago is exactly what players host next.
+        /// How long the list of what a source has is trusted. Short, because a version that
+        /// was published a moment ago is exactly what players host next. For that long, a
+        /// game or a version the list doesn't have is answered without asking the source.
+        /// </summary>
+        public TimeSpan FeedListLifetime { get; set; } = TimeSpan.FromMinutes(2);
+
+        /// <summary>
+        /// How long "this version isn't published" is trusted when a source listed the version
+        /// and then did not have it.
         /// </summary>
         public TimeSpan UnknownVersionLifetime { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
-        /// How long "this game isn't published here at all" is trusted.
+        /// How long a package that can't be used as a game is not downloaded again.
         /// </summary>
         public TimeSpan NotPublishedLifetime { get; set; } = TimeSpan.FromMinutes(10);
 
         /// <summary>
-        /// How long the list of the versions a game is published in is trusted. Short, so that
-        /// a version published a moment ago is known to the tables that open next.
+        /// How long the hash of a pre-release package is used. It is not kept for good,
+        /// because the final package of that version may have other files.
         /// </summary>
-        public TimeSpan VersionListLifetime { get; set; } = TimeSpan.FromMinutes(2);
+        public TimeSpan PreReleaseLifetime { get; set; } = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// How many new lookups one host may start within <see cref="HostLookupWindow"/>.
+        /// A host over that is told to try again in a moment. Hosting a game the catalog
+        /// already knows, or one the lists answer, starts no lookup and is never held back.
+        /// </summary>
+        public int HostLookupLimit { get; set; } = 5;
+
+        /// <summary>
+        /// The time <see cref="HostLookupLimit"/> counts over.
+        /// </summary>
+        public TimeSpan HostLookupWindow { get; set; } = TimeSpan.FromMinutes(1);
 
         /// <summary>
         /// How long the feeds are taken to be in trouble after one failed or took longer than a
@@ -149,7 +197,7 @@ namespace Octgn.Library.Verification
         /// </summary>
         public PublishedGame Lookup(Guid gameId, Version version) {
             Running running;
-            return Start(gameId, version, out running).GetAwaiter().GetResult();
+            return Start(gameId, version, out running, null, false).GetAwaiter().GetResult();
         }
 
         /// <summary>
@@ -159,9 +207,14 @@ namespace Octgn.Library.Verification
         /// <see cref="PublishedGame.Busy"/> when the lookup was still waiting for its turn, or
         /// <see cref="PublishedGame.Unavailable"/> when the feeds were asked and are too slow.
         /// </summary>
-        public async Task<PublishedGame> LookupAsync(Guid gameId, Version version, TimeSpan patience) {
+        /// <param name="host">
+        /// Who asks for the table, when that is known. One host can only start
+        /// <see cref="HostLookupLimit"/> new lookups within <see cref="HostLookupWindow"/>;
+        /// over that the answer is <see cref="PublishedGame.Busy"/>.
+        /// </param>
+        public async Task<PublishedGame> LookupAsync(Guid gameId, Version version, TimeSpan patience, string host = null) {
             Running running;
-            var lookup = Start(gameId, version, out running);
+            var lookup = Start(gameId, version, out running, host, false);
 
             if (!lookup.IsCompleted) {
                 var first = await Task.WhenAny(lookup, Task.Delay(patience)).ConfigureAwait(false);
@@ -188,10 +241,12 @@ namespace Octgn.Library.Verification
         /// <summary>
         /// The published copies of the other versions of a game that players may bring to a
         /// table of <paramref name="version"/>: those with the same first number, which is what
-        /// a game server lets in. What the index holds is always in the answer. The feeds are
-        /// asked which versions there are, and for those the index doesn't hold, but they are
-        /// not waited for longer than <paramref name="patience"/>: what isn't known by then is
-        /// left out, the lookups carry on, and the next table gets it.
+        /// a game server lets in. What the index holds is always in the answer. The lists of
+        /// the sources say which other versions there are, and those the index doesn't hold are
+        /// looked up, but nothing is waited for longer than <paramref name="patience"/>: what
+        /// isn't known by then is left out, the lookups carry on, and the next table gets it.
+        /// Each source counts for itself: one that can't be read takes nothing away from
+        /// what the others have.
         /// </summary>
         public async Task<PublishedVersions> LookupOtherVersionsAsync(Guid gameId, Version version, TimeSpan patience) {
             version = Normalize(version);
@@ -200,17 +255,24 @@ namespace Octgn.Library.Verification
             var candidates = new HashSet<Version>(_index.Versions(gameId));
 
             bool trouble;
-            var listing = StartListing(gameId, out trouble);
+            var lists = StartLists(out trouble);
+            var allLists = Task.WhenAll(lists);
 
             // Feeds that are in trouble are asked, and not waited for.
-            if (!listing.IsCompleted && !trouble) await Task.WhenAny(listing, deadline).ConfigureAwait(false);
-            if (listing.Status == TaskStatus.RanToCompletion && listing.Result != null) candidates.UnionWith(listing.Result);
+            if (!allLists.IsCompleted && !trouble) await Task.WhenAny(allLists, deadline).ConfigureAwait(false);
+
+            foreach (var list in lists) {
+                HashSet<Version> versions;
+                if (list.Status == TaskStatus.RanToCompletion && list.Result != null && list.Result.Games.TryGetValue(gameId, out versions)) {
+                    candidates.UnionWith(versions);
+                }
+            }
 
             var lookups = new List<KeyValuePair<Version, Task<PublishedGame>>>();
             foreach (var candidate in candidates.Where(x => x.Major == version.Major && x != version)
                                                 .OrderByDescending(x => x).Take(PublishedVersions.MaxVersions)) {
                 Running running;
-                lookups.Add(new KeyValuePair<Version, Task<PublishedGame>>(candidate, Start(gameId, candidate, out running)));
+                lookups.Add(new KeyValuePair<Version, Task<PublishedGame>>(candidate, Start(gameId, candidate, out running, null, true)));
             }
 
             var all = Task.WhenAll(lookups.Select(x => x.Value));
@@ -221,80 +283,127 @@ namespace Octgn.Library.Verification
                 .Select(x => new KeyValuePair<Version, PublishedGame>(x.Key, x.Value.Result)));
         }
 
-        private Task<Version[]> StartListing(Guid gameId, out bool trouble) {
+        /// <summary>
+        /// The list of each source: the one that is kept when it is fresh, and otherwise a
+        /// read of the source, which everybody who asks meanwhile shares. A read answers null
+        /// when the source could not be read, and it never fails.
+        /// </summary>
+        private Task<FeedList>[] StartLists(out bool trouble) {
+            var lists = new Task<FeedList>[_sources.Length];
+
             lock (_lock) {
                 trouble = _troubleUntil > _now();
 
-                VersionList list;
-                if (_versionLists.TryGetValue(gameId, out list)) {
-                    if (list.Expires > _now()) return Task.FromResult(list.Versions);
-
-                    _versionLists.Remove(gameId);
-                }
-
-                Task<Version[]> listing;
-                if (_listing.TryGetValue(gameId, out listing)) return listing;
-
-                listing = Task.Run(() => RunListing(gameId));
-                _listing.Add(gameId, listing);
-
-                return listing;
-            }
-        }
-
-        /// <summary>
-        /// Waits for a turn like any lookup, and then asks the sources which versions of the
-        /// game they have. Null when a source could not be read.
-        /// </summary>
-        private async Task<Version[]> RunListing(Guid gameId) {
-            try {
-                await _turns.WaitAsync().ConfigureAwait(false);
-                try {
-                    return await Task.Run(() => List(gameId)).ConfigureAwait(false);
-                } finally {
-                    _turns.Release();
-                }
-            } catch (Exception ex) {
-                Report($"Could not find out which versions of {gameId} are published.", ex);
-                return null;
-            } finally {
-                lock (_lock) {
-                    _listing.Remove(gameId);
-                }
-            }
-        }
-
-        private Version[] List(Guid gameId) {
-            var versions = new HashSet<Version>();
-            var failed = false;
-
-            foreach (var source in _sources) {
-                try {
-                    foreach (var version in source.Versions(gameId) ?? Enumerable.Empty<Version>()) {
-                        if (version != null) versions.Add(Normalize(version));
+                for (var i = 0; i < _sources.Length; i++) {
+                    var list = _lists[i];
+                    if (list != null && list.Expires > _now()) {
+                        lists[i] = Task.FromResult(list);
+                        continue;
                     }
-                } catch (Exception ex) {
-                    failed = true;
-                    Report($"Could not find out which versions of {gameId} are on {source.Name}.", ex);
+
+                    _lists[i] = null;
+
+                    if (_listing[i] == null) {
+                        // Started on a thread of its own, so it takes the lock to put its
+                        // answer down only after it was noted here.
+                        var source = i;
+                        _listing[i] = Task.Run(() => ReadList(source));
+                    }
+
+                    lists[i] = _listing[i];
                 }
+            }
+
+            return lists;
+        }
+
+        private FeedList ReadList(int index) {
+            var source = _sources[index];
+            FeedList list = null;
+
+            try {
+                var games = new Dictionary<Guid, HashSet<Version>>();
+
+                foreach (var entry in source.List() ?? Enumerable.Empty<KeyValuePair<Guid, Version>>()) {
+                    if (entry.Value == null) continue;
+
+                    HashSet<Version> versions;
+                    if (!games.TryGetValue(entry.Key, out versions)) games.Add(entry.Key, versions = new HashSet<Version>());
+
+                    versions.Add(Normalize(entry.Value));
+                }
+
+                list = new FeedList { Games = games };
+            } catch (Exception ex) {
+                Report($"Could not read which games are on {source.Name}.", ex);
             }
 
             lock (_lock) {
-                if (failed) {
+                _listing[index] = null;
+
+                if (list == null) {
                     _troubleUntil = _now() + TroubleLifetime;
-                    return null;
+                } else {
+                    list.Expires = _now() + FeedListLifetime;
+                    _lists[index] = list;
                 }
-
-                _troubleUntil = DateTime.MinValue;
-
-                if (_versionLists.Count >= MaxEntries && !_versionLists.ContainsKey(gameId)) _versionLists.Clear();
-                _versionLists[gameId] = new VersionList { Versions = versions.ToArray(), Expires = _now() + VersionListLifetime };
-
-                return _versionLists[gameId].Versions;
             }
+
+            return list;
         }
 
-        private Task<PublishedGame> Start(Guid gameId, Version version, out Running running) {
+        /// <summary>
+        /// What the lists say about a version that no source has. Null when they can't say:
+        /// a list is missing or too old, or a source lists the version. Called with the lock.
+        /// </summary>
+        private PublishedGame FromLists(Guid gameId, Version version) {
+            var gameSeen = false;
+
+            for (var i = 0; i < _sources.Length; i++) {
+                var list = _lists[i];
+                if (list == null || list.Expires <= _now()) return null;
+
+                HashSet<Version> versions;
+                if (!list.Games.TryGetValue(gameId, out versions)) continue;
+
+                gameSeen = true;
+
+                if (versions.Contains(version)) return null;
+            }
+
+            return gameSeen ? PublishedGame.UnknownVersion : PublishedGame.None;
+        }
+
+        /// <summary>
+        /// Whether this host may start one more lookup now. Called with the lock.
+        /// </summary>
+        private bool MayStart(string host) {
+            var now = _now();
+
+            Queue<DateTime> started;
+            if (!_hostLookups.TryGetValue(host, out started)) {
+                if (_hostLookups.Count >= MaxEntries) {
+                    // Forget the hosts whose lookups are all too old to count.
+                    foreach (var old in _hostLookups.Where(x => x.Value.Count == 0 || x.Value.Last() + HostLookupWindow <= now).Select(x => x.Key).ToArray()) {
+                        _hostLookups.Remove(old);
+                    }
+
+                    if (_hostLookups.Count >= MaxEntries) _hostLookups.Clear();
+                }
+
+                _hostLookups.Add(host, started = new Queue<DateTime>());
+            }
+
+            while (started.Count > 0 && started.Peek() + HostLookupWindow <= now) started.Dequeue();
+
+            if (started.Count >= HostLookupLimit) return false;
+
+            started.Enqueue(now);
+
+            return true;
+        }
+
+        private Task<PublishedGame> Start(Guid gameId, Version version, out Running running, string host, bool background) {
             running = null;
             version = Normalize(version);
 
@@ -303,28 +412,67 @@ namespace Octgn.Library.Verification
             PublishedGame known;
             if (_index.TryGet(gameId, version, out known)) return Task.FromResult(known);
 
-            lock (_lock) {
-                Entry entry;
-                if (_entries.TryGetValue(key, out entry)) {
-                    if (entry.Expires > _now()) return Task.FromResult(entry.Published);
+            CancellationTokenSource promoted = null;
+            try {
+                lock (_lock) {
+                    // Once more, now that no lookup can finish in between: one that finished a
+                    // moment ago has put its answer in the index and is no longer running.
+                    if (_index.TryGet(gameId, version, out known)) return Task.FromResult(known);
 
-                    _entries.Remove(key);
+                    Entry entry;
+                    if (_entries.TryGetValue(key, out entry)) {
+                        if (entry.Expires > _now()) return Task.FromResult(entry.Published);
+
+                        _entries.Remove(key);
+                    }
+
+                    // Nothing to look up when no source lists the version.
+                    var listed = FromLists(gameId, version);
+                    if (listed != null) return Task.FromResult(listed);
+
+                    if (_running.TryGetValue(key, out running)) {
+                        if (!background && running.Background) {
+                            // A table waits for it now, so it moves to the line of the tables.
+                            running.Background = false;
+                            _backgroundRunning--;
+                            promoted = running.Promoted;
+                        }
+
+                        return running.Task;
+                    }
+
+                    var busy = _troubleUntil > _now() ? PublishedGame.Unavailable : PublishedGame.Busy;
+
+                    if (background) {
+                        // Left out for now. The next table of the game asks again.
+                        if (_backgroundRunning >= BackgroundLookups + MaxWaitingBackgroundLookups) return Task.FromResult(PublishedGame.Busy);
+                    } else {
+                        if (_running.Count - _backgroundRunning >= _runningLookups + MaxWaitingLookups) {
+                            Report($"Too many lookups are waiting, so the published copy of {gameId} {version} was not looked up.", null);
+                            return Task.FromResult(busy);
+                        }
+
+                        if (host != null && !MayStart(host)) {
+                            Report($"{host} started {HostLookupLimit} lookups within {HostLookupWindow.TotalSeconds:0.#}s, so the published copy of {gameId} {version} was not looked up.", null);
+                            return Task.FromResult(busy);
+                        }
+                    }
+
+                    // Started on a thread of its own, so it takes the lock to remove itself only
+                    // after it was added here.
+                    var started = running = new Running { Background = background };
+                    if (background) {
+                        started.Promoted = new CancellationTokenSource();
+                        _backgroundRunning++;
+                    }
+                    started.Task = Task.Run(() => Run(started, key, gameId, version));
+                    _running.Add(key, started);
+
+                    return started.Task;
                 }
-
-                if (_running.TryGetValue(key, out running)) return running.Task;
-
-                if (_running.Count >= _runningLookups + MaxWaitingLookups) {
-                    Report($"Too many lookups are waiting, so the published copy of {gameId} {version} was not looked up.", null);
-                    return Task.FromResult(_troubleUntil > _now() ? PublishedGame.Unavailable : PublishedGame.Busy);
-                }
-
-                // Started on a thread of its own, so it takes the lock to remove itself only
-                // after it was added here.
-                var started = running = new Running();
-                started.Task = Task.Run(() => Run(started, key, gameId, version));
-                _running.Add(key, started);
-
-                return started.Task;
+            } finally {
+                // Outside the lock, because this runs what the lookup does next.
+                if (promoted != null) promoted.Cancel();
             }
         }
 
@@ -333,41 +481,91 @@ namespace Octgn.Library.Verification
         /// it holds no thread and no connection.
         /// </summary>
         private async Task<PublishedGame> Run(Running running, string key, Guid gameId, Version version) {
+            SemaphoreSlim turn = null;
             try {
-                await _turns.WaitAsync().ConfigureAwait(false);
-                try {
-                    running.AtTheFeeds = true;
+                turn = await TakeTurn(running).ConfigureAwait(false);
 
-                    return await Task.Run(() => Fetch(key, gameId, version)).ConfigureAwait(false);
-                } finally {
-                    _turns.Release();
-                }
+                running.AtTheFeeds = true;
+
+                return await Task.Run(() => Fetch(key, gameId, version)).ConfigureAwait(false);
             } catch (Exception ex) {
                 Report($"Could not look up the published copy of {gameId} {version}.", ex);
                 return PublishedGame.Unavailable;
             } finally {
+                if (turn != null) turn.Release();
+
                 lock (_lock) {
                     _running.Remove(key);
+
+                    if (running.Background) {
+                        running.Background = false;
+                        _backgroundRunning--;
+                    }
                 }
             }
+        }
+
+        /// <summary>
+        /// A lookup no table waits for takes its turn in the line of its kind, until a table
+        /// asks for it: then it waits with the tables.
+        /// </summary>
+        private async Task<SemaphoreSlim> TakeTurn(Running running) {
+            if (running.Promoted != null) {
+                var taken = false;
+                try {
+                    await _backgroundTurns.WaitAsync(running.Promoted.Token).ConfigureAwait(false);
+                    taken = true;
+                } catch (OperationCanceledException) {
+                }
+
+                if (taken) return _backgroundTurns;
+            }
+
+            await _turns.WaitAsync().ConfigureAwait(false);
+
+            return _turns;
         }
 
         private PublishedGame Fetch(string key, Guid gameId, Version version) {
             var gameSeen = false;
             var failed = false;
             var unusable = false;
+            var gone = false;
+            var preRelease = false;
             PublishedGame found = null;
 
-            foreach (var source in _sources) {
+            bool trouble;
+            var lists = StartLists(out trouble);
+
+            for (var i = 0; i < _sources.Length; i++) {
+                var source = _sources[i];
+
+                // Each source counts for itself: one that can't be read is asked again next
+                // time, and takes nothing away from what another one answers.
+                var list = lists[i].GetAwaiter().GetResult();
+                if (list == null) {
+                    failed = true;
+                    continue;
+                }
+
+                HashSet<Version> versions;
+                if (!list.Games.TryGetValue(gameId, out versions)) continue;
+
+                gameSeen = true;
+
+                if (!versions.Contains(version)) continue;
+
                 try {
                     IEnumerable<KeyValuePair<string, Func<Stream>>> files;
-                    if (!source.TryFind(gameId, version, out files)) continue;
-
-                    gameSeen = true;
-
-                    if (files == null) continue;
+                    bool pre;
+                    if (!source.TryFind(gameId, version, out files, out pre) || files == null) {
+                        // It was on the list, and it is gone.
+                        gone = true;
+                        continue;
+                    }
 
                     found = PublishedGame.Known(PublishedGame.HashPackage(files));
+                    preRelease = pre;
                     break;
                 } catch (InvalidDataException ex) {
                     // The package is there, and it is not a game that can be checked against.
@@ -385,17 +583,31 @@ namespace Octgn.Library.Verification
                 else if (found == null) _troubleUntil = _now() + TroubleLifetime;
             }
 
-            // Kept for good: this version is never looked up again.
-            if (found != null) return _index.Add(gameId, version, found);
+            if (found != null) {
+                // Kept for good: this version is never looked up again.
+                if (!preRelease) return _index.Add(gameId, version, found);
+
+                // A pre-release is what players have until the final package is out, so it is
+                // what they are checked against. It is only kept for a while: the final
+                // package of the version may have other files, and takes over then.
+                lock (_lock) {
+                    return Remember(key, found, PreReleaseLifetime);
+                }
+            }
 
             // Not knowing is not the same as knowing there is nothing: say so, and ask again
             // next time.
             if (failed) return PublishedGame.Unavailable;
 
             lock (_lock) {
-                return gameSeen && !unusable
-                    ? Remember(key, PublishedGame.UnknownVersion, UnknownVersionLifetime)
-                    : Remember(key, PublishedGame.None, NotPublishedLifetime);
+                // A package that can't be used is not downloaded for every table.
+                if (unusable) return Remember(key, PublishedGame.None, NotPublishedLifetime);
+
+                // Nor is a source asked every time for what it listed and did not have.
+                if (gone) return Remember(key, PublishedGame.UnknownVersion, UnknownVersionLifetime);
+
+                // The lists say so, and for as long as they are kept they say it again.
+                return gameSeen ? PublishedGame.UnknownVersion : PublishedGame.None;
             }
         }
 

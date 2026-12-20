@@ -119,6 +119,10 @@ namespace Octgn
             }
 
             Log.Info("Creating Lobby Client");
+            // How long an answer from the lobby is waited for. Opening a table can take the
+            // hosting service up to 16 seconds: 10 to look up the published game and 6 for
+            // the game server to start.
+            Octgn.Communication.ConnectionBase.WaitForResponseTimeout = TimeSpan.FromSeconds(20);
             var handshaker = new DefaultHandshaker();
             var connectionCreator = new TcpConnectionCreator(handshaker);
             var lobbyClientConfig = new LibraryCommunicationClientConfig(connectionCreator);

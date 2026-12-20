@@ -191,7 +191,11 @@ namespace Octgn.Controls
             else if (ComboBoxGame.SelectedIndex == -1) this.SetError("You must select a game");
             else
             {
-                if(String.IsNullOrWhiteSpace(PasswordGame.Password))
+                // Checked first: a line break counts as white space, and a password of
+                // nothing else must not pass as no password.
+                if(!string.IsNullOrEmpty(PasswordGame.Password) && !ServerArguments.IsSingleLine(PasswordGame.Password))
+                    this.SetError("The password can't have line breaks or other invisible characters in it. Please type the password in.");
+                else if(String.IsNullOrWhiteSpace(PasswordGame.Password))
                     this.SetError();
                 else
                 {

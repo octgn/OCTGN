@@ -66,14 +66,33 @@ namespace Octgn.Online.Hosting
 
             StringBuilder changed = null;
             for (var i = 0; i < value.Length; i++) {
-                var c = value[i];
-                if (!char.IsControl(c) && c != '\u2028' && c != '\u2029') continue;
+                if (!BreaksLine(value[i])) continue;
 
                 if (changed == null) changed = new StringBuilder(value);
                 changed[i] = ' ';
             }
 
             return changed == null ? value : changed.ToString();
+        }
+
+        /// <summary>
+        /// Whether the value reaches the server as it is: it has no line break and no other
+        /// control character, which <see cref="SingleLine"/> would turn into a space. A
+        /// password has to pass this, or the server would know another password than the
+        /// one the players type.
+        /// </summary>
+        public static bool IsSingleLine(string value) {
+            if (string.IsNullOrEmpty(value)) return true;
+
+            foreach (var c in value) {
+                if (BreaksLine(c)) return false;
+            }
+
+            return true;
+        }
+
+        private static bool BreaksLine(char c) {
+            return char.IsControl(c) || c == '\u2028' || c == '\u2029';
         }
     }
 }
