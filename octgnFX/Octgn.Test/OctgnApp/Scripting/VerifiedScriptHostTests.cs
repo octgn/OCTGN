@@ -59,6 +59,10 @@ namespace Octgn.Test.OctgnApp.Scripting
             return path;
         }
 
+        // A zip archive that holds one module, zmod.py, with the line: v = 'FROM A ZIP'
+        private const string ZipWithOneModule =
+            "UEsDBBQAAAAAAAAAIVAgd8VPEQAAABEAAAAHAAAAem1vZC5weXYgPSAnRlJPTSBBIFpJUCcKUEsBAhQDFAAAAAAAAAAhUCB3xU8RAAAAEQAAAAcAAAAAAAAAAAAAAIABAAAAAHptb2QucHlQSwUGAAAAAAEAAQA1AAAANgAAAAAA";
+
         private static string AddToImportPath(string folder) {
             return "import sys\nsys.path.append(r'" + folder + "')\n";
         }
@@ -75,9 +79,7 @@ namespace Octgn.Test.OctgnApp.Scripting
         }
 
         private ScriptEngine CreateEngine() {
-            var setup = Python.CreateRuntimeSetup(null);
-            setup.HostType = typeof(VerifiedScriptHost);
-            var engine = Python.GetEngine(new ScriptRuntime(setup));
+            var engine = VerifiedScriptHost.CreateEngine();
             engine.SetSearchPaths(new[] { PythonFileSource.LibraryDirectory, _gameDirectory, PathOf("Scripts") });
             return engine;
         }
@@ -268,6 +270,27 @@ namespace Octgn.Test.OctgnApp.Scripting
             Assert.AreEqual(
                 "XmlDocument",
                 Run("import clr\nclr.AddReference('System.Xml')\nfrom System.Xml import XmlDocument\nprint XmlDocument.__name__"));
+        }
+
+        [Test]
+        public void NothingIsImportedFromAZipArchive([Values(false, true)] bool verified, [Values(false, true)] bool insideTheGame) {
+            // Python opens an archive by itself, so its content is neither verified nor kept
+            // to the game's folder.
+            var archive = insideTheGame ? PathOf("Scripts/helpers.zip") : Path.Combine(OutsideFolder, "helpers.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(archive));
+            File.WriteAllBytes(archive, Convert.FromBase64String(ZipWithOneModule));
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("No module named zmod", Run(AddToImportPath(archive) + "import zmod\nprint zmod.v"));
+        }
+
+        [Test]
+        public void TheZipImporterItselfCannotBeImported([Values(false, true)] bool verified) {
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("ImportError", Run("try:\n    import zipimport\n    print 'IMPORTED'\nexcept ImportError:\n    print 'ImportError'"));
         }
 
         [Test]

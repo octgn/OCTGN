@@ -170,9 +170,7 @@ namespace Octgn.Scripting
         /// </summary>
         private static ScriptEngine CreatePythonEngine()
         {
-            var setup = Python.CreateRuntimeSetup(null);
-            setup.HostType = typeof(VerifiedScriptHost);
-            return Python.GetEngine(new ScriptRuntime(setup));
+            return VerifiedScriptHost.CreateEngine();
         }
 
         private static void ReportRefusedImport(string path)

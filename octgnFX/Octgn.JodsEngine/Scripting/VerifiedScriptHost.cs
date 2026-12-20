@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 
+using IronPython.Hosting;
+
 using Microsoft.Scripting;
 using Microsoft.Scripting.Hosting;
 
@@ -20,6 +22,28 @@ namespace Octgn.Scripting
         private static readonly VerifiedPlatformAdaptationLayer Pal = new VerifiedPlatformAdaptationLayer();
 
         public override PlatformAdaptationLayer PlatformAdaptationLayer => Pal;
+
+        // Python can also import from a zip archive, and it opens the archive itself, past
+        // the file access above. An archive is not part of what is verified, so the importer
+        // for archives is taken out and its module can't be imported.
+        private const string TurnOffZipImports =
+            "import sys\n"
+            + "sys.path_hooks[:] = [hook for hook in sys.path_hooks if getattr(hook, '__name__', '') != 'zipimporter']\n"
+            + "sys.path_importer_cache.clear()\n"
+            + "sys.modules['zipimport'] = None\n";
+
+        /// <summary>
+        /// Creates the Python engine that game scripts run in: Python files come through
+        /// <see cref="PythonFileSource"/>, and nothing is imported from a zip archive, in
+        /// developer mode too.
+        /// </summary>
+        public static ScriptEngine CreateEngine() {
+            var setup = Python.CreateRuntimeSetup(null);
+            setup.HostType = typeof(VerifiedScriptHost);
+            var engine = Python.GetEngine(new ScriptRuntime(setup));
+            engine.CreateScriptSourceFromString(TurnOffZipImports, SourceCodeKind.Statements).Execute(engine.CreateScope());
+            return engine;
+        }
     }
 
     /// <summary>
