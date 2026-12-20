@@ -100,6 +100,23 @@
                 }
             }
         }
+
+        /// <summary>
+        /// Drops a cached object because its file changed, unless the watching stopped in the
+        /// meantime. The check and the drop happen under the lock that
+        /// <see cref="StopWatchingFiles"/> holds, so an event that was already on its way when
+        /// the watching stopped finds it stopped, however late it gets here.
+        /// </summary>
+        internal void FileChanged(CacheObject cached)
+        {
+            lock (CacheLocker)
+            {
+                if (!_watchFiles || cached.Watcher == null) return;
+                var path = cached.Path;
+                if (path == null) return;
+                InvalidatePath(path);
+            }
+        }
     }
     internal class CacheObject : IDisposable
     {
@@ -139,9 +156,16 @@
             InvalidateIfWatching();
         }
 
-        private void InvalidateIfWatching()
+        internal void InvalidateIfWatching()
         {
-            // An event can still arrive just after the watching stopped.
+            // An event can still arrive just after the watching stopped. The cache decides
+            // under its own lock, which is the one the watching is stopped under.
+            var cache = Provider as FullCacheProvider;
+            if (cache != null)
+            {
+                cache.FileChanged(this);
+                return;
+            }
             var path = Path;
             if (Watcher == null || path == null) return;
             Provider.InvalidatePath(path);

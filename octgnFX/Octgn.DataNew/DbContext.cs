@@ -132,20 +132,22 @@ namespace Octgn.DataNew
         }
 
         public void Invalidate(Game game) {
-            // The game's files are about to change, or just did.
-            Db.Config.ForgetSearchIndex();
-            var g = Games.FirstOrDefault(x => x.Id == game.Id);
-            if (g == null) return;
-            foreach (var s in Sets.Where(x => x.GameId == g.Id).ToArray()) {
-                Db.Config.Cache.InvalidateObject(s);
-            }
-            foreach (var p in ProxyDefinitions.Where(x => (Guid)x.Key == g.Id).ToArray()) {
-                Db.Config.Cache.InvalidateObject(p);
-            }
-            foreach (var s in Scripts.Where(x => x.GameId == g.Id).ToArray()) {
-                Db.Config.Cache.InvalidateObject(s);
-            }
-            Db.Config.Cache.InvalidateObject(g);
+            // The game's files are about to change, or just did. The queries in here list
+            // the folders, so the list is dropped again once they are done.
+            Db.Config.WithFreshSearchIndex(() => {
+                var g = Games.FirstOrDefault(x => x.Id == game.Id);
+                if (g == null) return;
+                foreach (var s in Sets.Where(x => x.GameId == g.Id).ToArray()) {
+                    Db.Config.Cache.InvalidateObject(s);
+                }
+                foreach (var p in ProxyDefinitions.Where(x => (Guid)x.Key == g.Id).ToArray()) {
+                    Db.Config.Cache.InvalidateObject(p);
+                }
+                foreach (var s in Scripts.Where(x => x.GameId == g.Id).ToArray()) {
+                    Db.Config.Cache.InvalidateObject(s);
+                }
+                Db.Config.Cache.InvalidateObject(g);
+            });
         }
 
         public void Invalidate(Set set) {
