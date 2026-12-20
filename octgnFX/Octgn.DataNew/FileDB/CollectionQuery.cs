@@ -142,11 +142,11 @@
 #endif
                                 path = Path.Combine(
                                     i.FullName, def.Parts.First(x => x.PartType == PartType.File).PartString);
+                                if (def.Config.HasFailedToLoad(path)) continue;
                                 if (def.Config.Cache != null) obj = def.Config.Cache.GetObjectFromPath<T>(path);
                                 if (obj == null)
                                 {
-                                    obj = (T)def.Serializer.Deserialize(path);
-                                    if (def.Config.Cache != null) def.Config.Cache.AddObjectToCache(path, obj);
+                                    obj = def.Config.Cached(path, (T)def.Serializer.Deserialize(path));
                                 }
 #if(!DEBUG)
                             }
@@ -157,6 +157,7 @@
                             catch (Exception e)
                             {
                                 obj = null;
+                                def.Config.RememberFailedLoad(path);
                                 Log.Error("Error desterilizing " + path + " for collection " + typeof(T).Name, e);
                             }
 #endif

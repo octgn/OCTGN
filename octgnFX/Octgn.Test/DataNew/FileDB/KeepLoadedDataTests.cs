@@ -27,15 +27,30 @@ namespace Octgn.Test.DataNew.FileDB
         {
             public int Reads;
 
+            /// <summary>
+            /// Runs once, in the middle of the next read of <see cref="DuringNextReadOf"/>.
+            /// </summary>
+            public Action DuringNextRead;
+
+            public string DuringNextReadOf;
+
             public ICollectionDefinition Def { get; set; }
 
             public object Deserialize(string fileName) {
                 Interlocked.Increment(ref Reads);
                 var folder = new FileInfo(fileName).Directory;
+                var text = File.ReadAllText(fileName);
+                if (text.StartsWith("broken")) throw new InvalidDataException("The file can't be loaded.");
+
+                if (string.Equals(fileName, DuringNextReadOf, StringComparison.OrdinalIgnoreCase)) {
+                    var duringRead = Interlocked.Exchange(ref DuringNextRead, null);
+                    if (duringRead != null) duringRead();
+                }
+
                 return new Item {
                     Id = Guid.Parse(folder.Name),
                     GameId = Guid.Parse(folder.Parent.Parent.Name),
-                    Text = File.ReadAllText(fileName)
+                    Text = text
                 };
             }
 
@@ -298,6 +313,89 @@ namespace Octgn.Test.DataNew.FileDB
             Assert.IsFalse(cache.ObjectExistsFromPath(FileOf(_a)));
             Assert.IsTrue(cache.ObjectExistsFromPath(FileOf(_b)));
         }
+
+        [Test]
+        public void KeepLoadedData_TwoQueriesLoadingTheSameFile_BothUseWhatWasCachedFirst() {
+            _config.KeepLoadedData();
+
+            // While the first query is still reading a, the file changes and a second query
+            // reads and caches it.
+            Item[] second = null;
+            _serializer.DuringNextReadOf = FileOf(_a);
+            _serializer.DuringNextRead = () => {
+                File.WriteAllText(FileOf(_a), "a changed");
+                second = Query();
+            };
+            var first = Query();
+            var later = Query();
+
+            var cachedFirst = second.Single(x => x.Id == _a);
+            Assert.AreSame(cachedFirst, first.Single(x => x.Id == _a));
+            Assert.AreSame(cachedFirst, later.Single(x => x.Id == _a));
+        }
+
+        [Test]
+        public void ByDefault_AFileLoadedTwice_IsCachedAsItWasReadLast() {
+            Item[] second = null;
+            _serializer.DuringNextReadOf = FileOf(_a);
+            _serializer.DuringNextRead = () => {
+                second = Query();
+            };
+            var first = Query();
+            var later = Query();
+
+            Assert.AreNotSame(second.Single(x => x.Id == _a), first.Single(x => x.Id == _a));
+            Assert.AreSame(first.Single(x => x.Id == _a), later.Single(x => x.Id == _a));
+        }
+
+        [Test]
+        public void AFailedLoad_IsRememberedOnlyWhileLoadedDataIsKept() {
+            _config.RememberFailedLoad(FileOf(_a));
+            Assert.IsFalse(_config.HasFailedToLoad(FileOf(_a)));
+
+            _config.KeepLoadedData();
+            Assert.IsFalse(_config.HasFailedToLoad(FileOf(_a)));
+            _config.RememberFailedLoad(FileOf(_a));
+            Assert.IsTrue(_config.HasFailedToLoad(FileOf(_a)));
+            Assert.IsFalse(_config.HasFailedToLoad(FileOf(_b)));
+
+            _config.ForgetSearchIndex();
+            Assert.IsFalse(_config.HasFailedToLoad(FileOf(_a)));
+        }
+
+        [Test]
+        public void KeepLoadedData_AFileThatFailedToLoad_IsLeftOutOfLaterQueries() {
+            _config.KeepLoadedData();
+            _config.RememberFailedLoad(FileOf(_b));
+
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+            Assert.AreEqual(1, _serializer.Reads);
+        }
+
+#if !DEBUG
+        // Only a release build skips a file it can't load. A debug build lets the error through.
+        [Test]
+        public void KeepLoadedData_AFileRepairedAfterItFailedToLoad_IsNotLoadedLater() {
+            _config.KeepLoadedData();
+            File.WriteAllText(FileOf(_b), "broken b");
+
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+
+            File.WriteAllText(FileOf(_b), "b repaired");
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void ByDefault_AFileRepairedAfterItFailedToLoad_IsLoadedByTheNextQuery() {
+            File.WriteAllText(FileOf(_b), "broken b");
+
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+
+            File.WriteAllText(FileOf(_b), "b repaired");
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b repaired" }, QueryText());
+        }
+#endif
 
         [Test]
         public void WithFreshSearchIndex_ListsTheFoldersAgainAfterItsOwnQueries() {
