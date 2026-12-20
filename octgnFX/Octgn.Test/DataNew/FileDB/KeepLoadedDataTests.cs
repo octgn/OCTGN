@@ -256,5 +256,78 @@ namespace Octgn.Test.DataNew.FileDB
 
             CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded", "c added" }, QueryText());
         }
+
+        [Test]
+        public void KeepLoadedData_AFileEventAlreadyOnItsWay_DoesNotDropWhatWasLoaded() {
+            var cache = (FullCacheProvider)_config.Cache;
+            Query();
+            CacheObject cached;
+            lock (cache.CacheLocker) {
+                cached = cache.Cache[FileOf(_a)];
+            }
+
+            // The file watcher reports a change on its own thread. Here that report is held
+            // up at the cache's lock until the watching has stopped.
+            var report = new Thread(cached.InvalidateIfWatching) { IsBackground = true };
+            lock (cache.CacheLocker) {
+                report.Start();
+                Assert.IsTrue(
+                    Eventually(() => (report.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0),
+                    "the report did not get as far as the cache");
+                _config.KeepLoadedData();
+            }
+            Assert.IsTrue(report.Join(TimeSpan.FromSeconds(10)));
+
+            Assert.IsTrue(cache.ObjectExistsFromPath(FileOf(_a)));
+            File.WriteAllText(FileOf(_a), "a changed");
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void ByDefault_AFileEventDropsWhatWasLoaded() {
+            var cache = (FullCacheProvider)_config.Cache;
+            Query();
+            CacheObject cached;
+            lock (cache.CacheLocker) {
+                cached = cache.Cache[FileOf(_a)];
+            }
+
+            cached.InvalidateIfWatching();
+
+            Assert.IsFalse(cache.ObjectExistsFromPath(FileOf(_a)));
+            Assert.IsTrue(cache.ObjectExistsFromPath(FileOf(_b)));
+        }
+
+        [Test]
+        public void WithFreshSearchIndex_ListsTheFoldersAgainAfterItsOwnQueries() {
+            _config.KeepLoadedData();
+            Query();
+
+            // What removing a game does: look up what is loaded, drop it, then move the files.
+            _config.WithFreshSearchIndex(() => {
+                foreach (var item in Query().Where(x => x.Id == _b)) {
+                    _config.Cache.InvalidateObject(item);
+                }
+            });
+            Directory.Delete(Path.GetDirectoryName(FileOf(_b)), true);
+
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void WithFreshSearchIndex_ListsTheFoldersAgain_AlsoWhenTheWorkFails() {
+            _config.KeepLoadedData();
+            Query();
+
+            Assert.Throws<InvalidOperationException>(() => _config.WithFreshSearchIndex(() => {
+                Query();
+                throw new InvalidOperationException();
+            }));
+            Write(Guid.NewGuid(), "c added");
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded", "c added" }, QueryText());
+        }
     }
 }

@@ -19,6 +19,13 @@ namespace Octgn.Library.Verification
             = "Some of this game's files were changed or removed while the table was opening. Close this table and join it again.";
 
         /// <summary>
+        /// Why a table did not open: a file of the game could not be read when it was loaded,
+        /// for instance because another program had it locked.
+        /// </summary>
+        public const string GameFilesUnreadableWhileLoading
+            = "Some of this game's files could not be read while the table was opening. Close this table and join it again.";
+
+        /// <summary>
         /// The notice for the whole table, or null when there is nothing to say.
         /// </summary>
         public static string TableNotice(TableVerification mode) {
