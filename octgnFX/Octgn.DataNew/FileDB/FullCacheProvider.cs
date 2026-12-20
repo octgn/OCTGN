@@ -76,6 +76,27 @@
                 Cache.Add(path,new CacheObject(this,path,obj,_watchFiles));
             }
         }
+
+        /// <summary>
+        /// Adds a loaded object and returns the object to use for the file. While files are
+        /// watched that is the new object, which replaces an older one. Once the watching has
+        /// stopped, an object that is already cached for the file stays and is returned.
+        /// </summary>
+        public T AddOrKeepObject<T>(string path, T obj) where T : class
+        {
+            lock (CacheLocker)
+            {
+                CacheObject cached;
+                if (!_watchFiles && Cache.TryGetValue(path, out cached))
+                {
+                    var first = cached.Object as T;
+                    if (first != null) return first;
+                }
+                AddObjectToCache(path, obj);
+                return obj;
+            }
+        }
+
         public void InvalidatePath(string path)
         {
             lock (CacheLocker)

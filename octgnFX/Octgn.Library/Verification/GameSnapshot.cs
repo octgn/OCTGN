@@ -20,11 +20,13 @@ namespace Octgn.Library.Verification
 
         private readonly string _root;
         private readonly Dictionary<string, byte[]> _content;
+        private readonly Lazy<HashSet<string>> _folders;
 
         private GameSnapshot(string root, GameManifest manifest, Dictionary<string, byte[]> content) {
             _root = root;
             Manifest = manifest;
             _content = content;
+            _folders = new Lazy<HashSet<string>>(ListFolders);
         }
 
         /// <summary>
@@ -98,6 +100,40 @@ namespace Octgn.Library.Verification
         public bool Contains(string path) {
             string canonicalPath;
             return TryGetCanonicalPath(path, out canonicalPath) && Manifest.Contains(canonicalPath);
+        }
+
+        /// <summary>
+        /// Whether the folder held one of the snapshot's files when the snapshot was taken,
+        /// directly or further down. The game folder itself always did.
+        /// </summary>
+        public bool ContainsFolder(string path) {
+            if (string.IsNullOrEmpty(path)) return false;
+
+            string fullPath;
+            try {
+                fullPath = WithTrailingSeparator(Path.GetFullPath(path));
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) {
+                return false;
+            }
+
+            if (!fullPath.StartsWith(_root, StringComparison.OrdinalIgnoreCase)) return false;
+            if (fullPath.Length == _root.Length) return true;
+
+            return _folders.Value.Contains(GameManifest.CanonicalPath(fullPath.Substring(_root.Length)));
+        }
+
+        /// <summary>
+        /// Every folder that holds one of the snapshot's files, as a canonical path with a slash at the end.
+        /// </summary>
+        private HashSet<string> ListFolders() {
+            var folders = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in Manifest.Files) {
+                var path = file.Key;
+                for (var slash = path.IndexOf('/'); slash >= 0; slash = path.IndexOf('/', slash + 1)) {
+                    folders.Add(path.Substring(0, slash + 1));
+                }
+            }
+            return folders;
         }
 
         /// <summary>

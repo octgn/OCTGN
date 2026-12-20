@@ -23,7 +23,9 @@ namespace Octgn.Scripting
     }
 
     /// <summary>
-    /// File access for the Python runtime. Python files go through <see cref="PythonFileSource"/>.
+    /// File access for the Python runtime. Python files go through <see cref="PythonFileSource"/>,
+    /// and so do the questions an <c>import</c> asks before it opens one: whether a folder is
+    /// there, and how a name in it is spelled. So an import does not depend on what is on disk.
     /// Every other file is left alone, so scripts can still read and write their own data.
     /// </summary>
     [Serializable]
@@ -39,6 +41,18 @@ namespace Octgn.Scripting
                 default:
                     return base.FileExists(path);
             }
+        }
+
+        public override bool DirectoryExists(string path) {
+            return PythonFileSource.IsVerifiedFolder(path) || base.DirectoryExists(path);
+        }
+
+        public override string[] GetFileSystemEntries(string path, string searchPattern, bool includeFiles, bool includeDirectories) {
+            string[] entries;
+            if (PythonFileSource.TryFindForImport(path, searchPattern, includeFiles, includeDirectories, out entries))
+                return entries;
+
+            return base.GetFileSystemEntries(path, searchPattern, includeFiles, includeDirectories);
         }
 
         public override Stream OpenInputFileStream(string path, FileMode mode, FileAccess access, FileShare share, int bufferSize) {
@@ -123,6 +137,65 @@ namespace Octgn.Scripting
         }
 
         /// <summary>
+        /// Whether a folder exists whatever is on disk: the library folder, and while a
+        /// <see cref="GameSnapshot"/> is installed every folder that holds one of its files.
+        /// </summary>
+        public static bool IsVerifiedFolder(string path) {
+            if (string.IsNullOrEmpty(path)) return false;
+            if (IsLibraryFolder(path)) return true;
+
+            var snapshot = GameSnapshot.Current;
+            return snapshot != null && snapshot.ContainsFolder(path);
+        }
+
+        /// <summary>
+        /// Answers an <c>import</c> that looks one name up in a folder, which it does to find
+        /// out whether the name is there and how it is spelled. A Python file or a folder that
+        /// <see cref="Locate"/> or <see cref="IsVerifiedFolder"/> answers for is found, or not
+        /// found, without looking at the disk, and is spelled the way it was asked for.
+        /// </summary>
+        /// <returns>False if the question is left to the disk.</returns>
+        public static bool TryFindForImport(string folder, string name, bool includeFiles, bool includeFolders, out string[] entries) {
+            entries = null;
+            if (string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(name)) return false;
+            // Only a plain name. A pattern is a script listing a folder, which is left alone.
+            if (name.IndexOfAny(new[] { '*', '?', '/', '\\' }) >= 0) return false;
+
+            string path;
+            try {
+                path = Path.Combine(folder, name);
+            } catch (ArgumentException) {
+                return false;
+            }
+
+            if (includeFiles) {
+                switch (Locate(path)) {
+                    case PythonFileOrigin.BuiltIn:
+                    case PythonFileOrigin.Snapshot:
+                        entries = new[] { path };
+                        return true;
+                    case PythonFileOrigin.Missing:
+                        entries = new string[0];
+                        return true;
+                }
+            }
+
+            if (includeFolders) {
+                if (IsVerifiedFolder(path)) {
+                    entries = new[] { path };
+                    return true;
+                }
+                // The library has no packages, whatever its folder holds on disk.
+                if (GameSnapshot.Current != null && IsLibraryFolder(folder)) {
+                    entries = new string[0];
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
         /// The content of a Python file, from wherever <see cref="Locate"/> says it comes from.
         /// The caller gets its own copy, so nothing it does to the bytes changes what the next
         /// import gets.
@@ -169,6 +242,21 @@ namespace Octgn.Scripting
             if (snapshot == null) return File.ReadAllText(path);
 
             return snapshot.ReadText(path);
+        }
+
+        private static bool IsLibraryFolder(string path) {
+            string fullPath;
+            try {
+                fullPath = Path.GetFullPath(path);
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) {
+                return false;
+            }
+
+            var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+            return string.Equals(
+                fullPath.TrimEnd(separators),
+                Path.GetFullPath(LibraryDirectory).TrimEnd(separators),
+                StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

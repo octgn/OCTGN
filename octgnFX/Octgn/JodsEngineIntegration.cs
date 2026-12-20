@@ -148,7 +148,11 @@ namespace Octgn
         public Task<bool> LaunchReplay(string replayFile) {
             if (string.IsNullOrWhiteSpace(replayFile)) throw new ArgumentNullException(nameof(replayFile));
 
-            var args = $"-r=\"{replayFile}\"";
+            var args = "";
+            // A replay watched from developer mode follows the game's files, like a table does.
+            if (CommandLineHandler.Instance.DevMode)
+                args += "-x ";
+            args += $"-r=\"{replayFile}\"";
 
             return LaunchJodsEngine(args);
         }

@@ -108,6 +108,59 @@ namespace Octgn.Test.OctgnApp.Scripting
         }
 
         [Test]
+        public void Verified_ImportsAModule_AfterItsFileWasDeleted() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            File.Delete(PathOf("Scripts/helper.py"));
+
+            Assert.AreEqual("ORIGINAL", Run("print draw()"));
+        }
+
+        [Test]
+        public void Verified_ImportsAPackage_AfterItsFolderWasDeleted() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Directory.Delete(PathOf("Scripts/pkg"), true);
+
+            Assert.AreEqual("pkg 7", Run("import pkg, pkg.inner\nprint pkg.name, pkg.inner.v"));
+        }
+
+        [Test]
+        public void Verified_ImportsEverything_AfterTheScriptsFolderWasDeleted() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Directory.Delete(PathOf("Scripts"), true);
+
+            Assert.AreEqual("ORIGINAL pkg 7", Run("import pkg, pkg.inner\nprint draw(), pkg.name, pkg.inner.v"));
+        }
+
+        [Test]
+        public void Verified_ImportsAModule_AfterItsFileWasRenamedToAnotherCase() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            File.Move(PathOf("Scripts/helper.py"), PathOf("Scripts/helper.renamed"));
+            File.Move(PathOf("Scripts/helper.renamed"), PathOf("Scripts/HELPER.py"));
+
+            Assert.AreEqual("ORIGINAL", Run("print draw()"));
+        }
+
+        [Test]
+        public void Verified_CannotImportAPackageAddedAfterHashing() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Write("Scripts/latepkg/__init__.py", "x = 1\n");
+
+            StringAssert.Contains("No module named latepkg", Run("import latepkg"));
+        }
+
+        [Test]
+        public void DeveloperMode_WithNoSnapshot_CannotImportADeletedModule() {
+            File.Delete(PathOf("Scripts/helper.py"));
+
+            StringAssert.Contains("No module named helper", Run("print draw()"));
+        }
+
+        [Test]
         public void Verified_IgnoresTheLibraryFolderOnDisk() {
             Directory.CreateDirectory(PythonFileSource.LibraryDirectory);
             var dropped = Path.Combine(PythonFileSource.LibraryDirectory, "dropped_in.py");
