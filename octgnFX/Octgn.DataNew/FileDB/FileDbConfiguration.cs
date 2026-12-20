@@ -5,6 +5,8 @@
     using System.IO;
     using System.Linq;
 
+    using Octgn.Library.Verification;
+
     public class FileDbConfiguration
     {
         internal string Directory { get; set; }
@@ -18,6 +20,7 @@
         public bool KeepsLoadedData { get; private set; }
 
         private readonly Dictionary<Guid, DirectoryInfo[]> _keptSearchIndex = new Dictionary<Guid, DirectoryInfo[]>();
+        private GameSnapshot _keptSearchIndexSnapshot;
 
         public FileDbConfiguration()
         {
@@ -56,18 +59,27 @@
 
         /// <summary>
         /// The folders a query of the collection looks in. They are listed again for every
-        /// query, unless the database keeps what it has loaded.
+        /// query, unless the database keeps what it has loaded. For a game that was verified
+        /// the list follows what was verified, see <see cref="VerifiedSearchIndex"/>.
         /// </summary>
         internal DirectoryInfo[] SearchIndex(ICollectionDefinition definition)
         {
-            if (!KeepsLoadedData) return definition.CreateSearchIndex();
+            var snapshot = GameSnapshot.Current;
+            if (!KeepsLoadedData) return VerifiedSearchIndex.Apply(definition, definition.CreateSearchIndex(), snapshot);
 
             lock (_keptSearchIndex)
             {
+                // A list that was made before the game was verified doesn't follow what was verified.
+                if (!ReferenceEquals(_keptSearchIndexSnapshot, snapshot))
+                {
+                    _keptSearchIndex.Clear();
+                    _keptSearchIndexSnapshot = snapshot;
+                }
+
                 DirectoryInfo[] index;
                 if (!_keptSearchIndex.TryGetValue(definition.Key, out index))
                 {
-                    index = definition.CreateSearchIndex();
+                    index = VerifiedSearchIndex.Apply(definition, definition.CreateSearchIndex(), snapshot);
                     _keptSearchIndex.Add(definition.Key, index);
                 }
                 // A query narrows its own copy.

@@ -12,6 +12,13 @@ namespace Octgn.Library.Verification
     public static class VerificationText
     {
         /// <summary>
+        /// Why a table did not open: a file of the game was changed or removed between the
+        /// moment the game was checked and the moment the file was loaded.
+        /// </summary>
+        public const string GameFilesChangedWhileLoading
+            = "Some of this game's files were changed or removed while the table was opening. Close this table and join it again.";
+
+        /// <summary>
         /// The notice for the whole table, or null when there is nothing to say.
         /// </summary>
         public static string TableNotice(TableVerification mode) {

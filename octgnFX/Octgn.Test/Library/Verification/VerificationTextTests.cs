@@ -139,6 +139,7 @@ namespace Octgn.Test.Library.Verification
             var language = Octgn.Library.Localization.L.D;
             texts.Add(language.ServerMessage__NoGameFingerprint);
             texts.Add(language.ServerMessage__DeveloperModeNotAllowed);
+            texts.Add(VerificationText.GameFilesChangedWhileLoading);
 
             foreach (var text in texts.Where(x => x != null))
             {

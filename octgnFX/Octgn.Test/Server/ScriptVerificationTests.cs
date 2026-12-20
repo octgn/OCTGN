@@ -76,6 +76,56 @@ namespace Octgn.Test.Server
         }
 
         [Test]
+        public void Hello_WithAnEmptyFingerprint_IsRefused()
+        {
+            using (var table = new Table())
+            {
+                var seat = table.Connect();
+                seat.Socket.Handler.GameFingerprint("1", string.Empty, false);
+                Assert.IsNotNull(seat.Player.Fingerprint, "An empty hash is a readable fingerprint");
+                seat.Hello();
+
+                Assert.IsFalse(seat.Player.SaidHello);
+                Assert.AreEqual(TableVerification.Unknown, table.Context.State.Verification,
+                    "A client with nothing to compare must not become the host everybody is compared with");
+
+                var frames = seat.ReadFrames();
+                Assert.AreEqual(1, frames.Count);
+                Assert.AreEqual(KickId, frames[0].Id);
+                Assert.AreEqual(Octgn.Library.Localization.L.D.ServerMessage__NoGameFingerprint, frames[0].Reader.ReadString());
+            }
+        }
+
+        [Test]
+        public void Hello_WithAnEmptyFingerprint_InDeveloperMode_IsSeated()
+        {
+            using (var table = new Table())
+            {
+                var seat = table.Connect();
+                seat.Socket.Handler.GameFingerprint("1", string.Empty, true);
+                seat.Hello();
+
+                Assert.IsTrue(seat.Player.SaidHello, "Nothing is compared at a developer table");
+                Assert.AreEqual(TableVerification.Developer, table.Context.State.Verification);
+            }
+        }
+
+        [Test]
+        public void HostComparison_JoinerWithAnEmptyFingerprint_IsRefused()
+        {
+            using (var table = new Table())
+            {
+                table.Join(HashA);
+
+                var seat = table.Connect();
+                seat.Socket.Handler.GameFingerprint("1", string.Empty, false);
+                seat.Hello();
+
+                Assert.IsFalse(seat.Player.SaidHello);
+            }
+        }
+
+        [Test]
         public void RefusedForFingerprint_IsNotPutOnTheKickList()
         {
             using (var table = new Table())

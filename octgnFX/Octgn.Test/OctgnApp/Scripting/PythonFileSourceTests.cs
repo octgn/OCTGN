@@ -53,6 +53,21 @@ namespace Octgn.Test.OctgnApp.Scripting
         }
 
         [Test]
+        public void Read_GivesEachCallerItsOwnCopy() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var helper = Path.Combine(_gameDirectory, "Scripts", "helper.py");
+            var builtIn = Encoding.ASCII.GetString(PythonFileSource.Read(LibraryFile("keyword.py")));
+
+            foreach (var path in new[] { LibraryFile("keyword.py"), helper }) {
+                var bytes = PythonFileSource.Read(path);
+                for (var i = 0; i < bytes.Length; i++) bytes[i] = (byte)'#';
+            }
+
+            Assert.AreEqual(builtIn, Encoding.ASCII.GetString(PythonFileSource.Read(LibraryFile("keyword.py"))));
+            Assert.AreEqual("x = 1\n", Encoding.ASCII.GetString(PythonFileSource.Read(helper)));
+        }
+
+        [Test]
         public void LibraryModules_MatchTheFilesTheyWereBuiltFrom() {
             // The build copies the library next to the tests. The built-in copy must be the same file.
             var onDisk = LibraryFile("collections.py");

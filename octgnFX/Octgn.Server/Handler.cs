@@ -184,6 +184,15 @@ namespace Octgn.Server
                 return false;
             }
 
+            // A client that could not work out which files it runs has nothing to be compared
+            // by, and as the host it would leave nothing to compare the others with. Developer
+            // mode is the exception: nothing is compared at a developer table.
+            if (!fingerprint.DevMode && fingerprint.Value.Length == 0) {
+                Log.Warn($"User {nick} said hello with an empty game fingerprint.");
+                ErrorAndCloseConnection(L.D.ServerMessage__NoGameFingerprint);
+                return false;
+            }
+
             // A client in developer mode runs whatever is on its disk. It may only sit at a table
             // whose host opened it in developer mode, where everybody is told so. Unknown means
             // that this client is about to become the host.
