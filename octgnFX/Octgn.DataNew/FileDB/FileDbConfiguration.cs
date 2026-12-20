@@ -87,6 +87,25 @@
             }
         }
 
+        /// <summary>
+        /// Runs work that queries the database just before this process changes the files, as
+        /// removing a game does. The work sees the folders as they are now, and the folders
+        /// are listed again after it, whichever way it ends: its own queries would otherwise
+        /// leave a kept list behind that still names what is about to be removed.
+        /// </summary>
+        internal void WithFreshSearchIndex(Action work)
+        {
+            ForgetSearchIndex();
+            try
+            {
+                work();
+            }
+            finally
+            {
+                ForgetSearchIndex();
+            }
+        }
+
         private void StopWatchingFiles()
         {
             var cache = Cache as FullCacheProvider;
