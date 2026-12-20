@@ -146,6 +146,7 @@ namespace Octgn
             //Program.ChatLog.ClearEvents();
             IsLocal = true;
             Definition = def;
+            LoadCardData();
             Password = string.Empty;
             _table = new Table(def.Table);
             if (def.Phases != null) {
@@ -183,6 +184,18 @@ namespace Octgn
                 IsConnected = true;
             }));
 
+        }
+
+        /// <summary>
+        /// Reads all of the game's card data now, instead of when something first asks for a
+        /// card. Outside developer mode the engine keeps what it has loaded, so from here on
+        /// the game does not depend on its files.
+        /// </summary>
+        private void LoadCardData()
+        {
+            var sets = Definition.Sets().ToArray();
+
+            Log.Info($"Loaded {sets.Length} sets of {Definition.Name}");
         }
 
         public GameEngine(Game def, string nickname, bool specator, string password = "", bool isLocal = false)
@@ -226,6 +239,7 @@ namespace Octgn
             IsLocal = isLocal;
             this.Password = password;
             Definition = def;
+            LoadCardData();
             _table = new Table(def.Table);
             if (def.Phases != null)
             {

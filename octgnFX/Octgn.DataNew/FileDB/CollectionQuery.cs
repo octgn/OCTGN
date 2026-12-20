@@ -35,7 +35,7 @@
             {
                 if (d.IsSteril == false)
                 {
-                    this.Index.Add(d.Key, d.CreateSearchIndex());
+                    this.Index.Add(d.Key, d.Config.SearchIndex(d));
                     //this.Index.Add(d.Key, new DirectoryInfo[0]);
                 }
             }
@@ -145,8 +145,10 @@
                                 if (def.Config.Cache != null) obj = def.Config.Cache.GetObjectFromPath<T>(path);
                                 if (obj == null)
                                 {
-                                    obj = (T)def.Serializer.Deserialize(path);
-                                    if (def.Config.Cache != null) def.Config.Cache.AddObjectToCache(path, obj);
+                                    // Only a file that is not loaded can be left out as failed: another
+                                    // query may have loaded it while this file failed for a third one.
+                                    if (def.Config.HasFailedToLoad(path)) continue;
+                                    obj = def.Config.Cached(path, (T)def.Serializer.Deserialize(path));
                                 }
 #if(!DEBUG)
                             }
@@ -157,6 +159,7 @@
                             catch (Exception e)
                             {
                                 obj = null;
+                                def.Config.RememberFailedLoad(path);
                                 Log.Error("Error desterilizing " + path + " for collection " + typeof(T).Name, e);
                             }
 #endif
