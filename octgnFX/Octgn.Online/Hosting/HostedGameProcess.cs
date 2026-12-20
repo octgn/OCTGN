@@ -153,19 +153,21 @@ namespace Octgn.Library
         public static string[] CreateArguments(HostedGame game, int broadcastPort, bool isLocal) {
             var atemp = new List<string>();
             atemp.Add("-id=" + game.Id.ToString());
-            atemp.Add("-name=\"" + game.Name + "\"");
-            atemp.Add("-hostuserid=\"" + game.HostUser.Id + "\"");
-            atemp.Add("-hostusername=\"" + game.HostUser.DisplayName + "\"");
-            atemp.Add("-gamename=\"" + game.GameName + "\"");
+            // The host chooses these values. Each one is quoted and escaped, so that it stays
+            // the value of its own option and can't add options of its own.
+            atemp.Add(ServerArguments.Option("name", game.Name));
+            atemp.Add(ServerArguments.Option("hostuserid", game.HostUser.Id));
+            atemp.Add(ServerArguments.Option("hostusername", game.HostUser.DisplayName));
+            atemp.Add(ServerArguments.Option("gamename", game.GameName));
             atemp.Add("-gameid=" + game.GameId);
-            atemp.Add("-gameversion=" + game.GameVersion);
-            atemp.Add("-bind=" + game.HostAddress);
-            atemp.Add("-password=" + game.Password);
+            atemp.Add(ServerArguments.Option("gameversion", game.GameVersion));
+            atemp.Add(ServerArguments.Option("bind", game.HostAddress));
+            atemp.Add(ServerArguments.Option("password", game.Password));
             atemp.Add("-broadcastport=" + broadcastPort);
             if (!string.IsNullOrWhiteSpace(game.GameIconUrl))
-                atemp.Add("-gameiconurl=" + game.GameIconUrl);
+                atemp.Add(ServerArguments.Option("gameiconurl", game.GameIconUrl));
             if (!string.IsNullOrWhiteSpace(game.HostUserIconUrl))
-                atemp.Add("-usericonurl=" + game.HostUserIconUrl);
+                atemp.Add(ServerArguments.Option("usericonurl", game.HostUserIconUrl));
             if (game.Spectators)
                 atemp.Add("-spectators");
             if (isLocal)

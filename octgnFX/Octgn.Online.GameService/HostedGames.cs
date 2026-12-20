@@ -55,6 +55,16 @@ namespace Octgn.Online.GameService
         }
 
         public static async Task<Guid> HostGame(HostedGame req) {
+            // Before anything else, find out what the published copy of the game looks like,
+            // so that the game server can check every player against it. This can take a few
+            // seconds, and when the service is too busy to look it up in that time no table
+            // is opened: that has to be known before the host's other tables are closed below.
+            var published = await PublishedGames.LookupTable(req);
+
+            if (published.Game.Status == PublishedGameStatus.Busy) {
+                throw new PublishedGameNotCheckedException();
+            }
+
             // Try to kill every other game this asshole started before this one.
             if (req.HostUser.Id != "26950") {
                 var others = _gameListener.Games.Where(x => x.HostUser.Equals(req.HostUser))
@@ -72,10 +82,6 @@ namespace Octgn.Online.GameService
             req.Id = Guid.NewGuid();
             req.HostAddress = AppConfig.Instance.HostName + ":" + _networkHelper.NextPort.ToString();
 
-            // Before the table starts, find out what the published copy of the game looks like,
-            // so that the game server can check every player against it.
-            var published = await PublishedGames.Lookup(req);
-
             var waitTask = _gameListener.WaitForGame(req.Id);
 
             StartHostedGameProcess(req, published);
@@ -85,14 +91,20 @@ namespace Octgn.Online.GameService
             return req.Id;
         }
 
-        private static void StartHostedGameProcess(HostedGame req, PublishedGame published) {
+        private static void StartHostedGameProcess(HostedGame req, PublishedTable published) {
             var broadcastPort = AppConfig.Instance.GameBroadcastPort;
 
             var args = HostedGameProcess.CreateArguments(req, broadcastPort, false);
 
-            var publishedArgument = published.ToArgument();
+            var publishedArgument = published.Game.ToArgument();
             if (publishedArgument != null) {
                 args = args.Concat(new[] { "-published=" + publishedArgument }).ToArray();
+            }
+
+            // The other versions of the game players may have, each with its published copy.
+            var versionsArgument = published.OtherVersions.ToArgument();
+            if (versionsArgument != null) {
+                args = args.Concat(new[] { "-publishedversions=" + versionsArgument }).ToArray();
             }
 
             var argString = string.Join(Environment.NewLine, args);
@@ -107,7 +119,9 @@ namespace Octgn.Online.GameService
 
             using (var stream = File.Open(fileName, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream)) {
-                writer.WriteLine(req.OctgnVersion);
+                // The first line is the version and every line after it is one option, so
+                // the version must not bring lines of its own.
+                writer.WriteLine(ServerArguments.SingleLine(req.OctgnVersion));
                 writer.Write(argString);
 
                 writer.Flush();

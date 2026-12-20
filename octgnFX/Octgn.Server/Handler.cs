@@ -204,8 +204,11 @@ namespace Octgn.Server
             }
 
             // When the hosting service knows the published game, every player must run exactly
-            // that, the host included. The one way around it is a developer mode table, which
-            // says what it is to everybody at it and in the game list.
+            // the published files of the version of the game they have, the host included.
+            // Players with different versions of a game could always share a table as long as
+            // the first number is the same, and they still can: each is checked against the
+            // published copy of their own version. The one way around the check is a developer
+            // mode table, which says what it is to everybody at it and in the game list.
             var developerTable = verification == TableVerification.Developer
                 || (verification == TableVerification.Unknown && fingerprint.DevMode);
             var published = _context.Config.Published;
@@ -216,11 +219,24 @@ namespace Octgn.Server
                 return false;
             }
 
-            if (!developerTable && published.Status == PublishedGameStatus.Known
-                && !ClientFingerprint.Matches(published.Fingerprint, fingerprint.Value)) {
-                Log.Warn($"User {nick} was refused: their game files ({fingerprint}) are not the published ones ({published.Fingerprint}).");
-                ErrorAndCloseConnection(L.D.ServerMessage__NotThePublishedFiles_Format, _context.Game.GameName, hostedGameVersion);
-                return false;
+            if (!developerTable && published.Status == PublishedGameStatus.Known) {
+                var playerVersion = PublishedGameCatalog.Normalize(gameVer);
+
+                string expected;
+                if (playerVersion == PublishedGameCatalog.Normalize(hostedGameVersion)) {
+                    expected = published.Fingerprint;
+                } else if (!_context.Config.PublishedVersions.TryGet(playerVersion, out expected)) {
+                    // Not a published version, or one that came out after this table opened.
+                    Log.Warn($"User {nick} was refused: there is no published copy of their version {playerVersion} of {_context.Game.GameName} to check them against.");
+                    ErrorAndCloseConnection(L.D.ServerMessage__NoPublishedCopyOfYourVersion_Format, _context.Game.GameName, gameVer, hostedGameVersion);
+                    return false;
+                }
+
+                if (!ClientFingerprint.Matches(expected, fingerprint.Value)) {
+                    Log.Warn($"User {nick} was refused: their game files ({fingerprint}) are not the published ones of version {playerVersion} ({expected}).");
+                    ErrorAndCloseConnection(L.D.ServerMessage__NotThePublishedFiles_Format, _context.Game.GameName, gameVer);
+                    return false;
+                }
             }
             return true;
         }

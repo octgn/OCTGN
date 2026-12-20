@@ -67,8 +67,10 @@ namespace Octgn.Online.GameService
         }
 
         /// <summary>
-        /// How long a host waits for the published package to be fetched before the table is
-        /// started without it.
+        /// How long a host waits for the published package to be looked up. When that is not
+        /// enough the table is not started and the host is asked to try again, while the lookup
+        /// carries on. A host's OCTGN gives up on its request after 15 seconds, and the table
+        /// has to start in that time too, so this has to stay well below that.
         /// </summary>
         public double PublishedGameLookupSeconds {
             get {
@@ -76,7 +78,24 @@ namespace Octgn.Online.GameService
                 return double.TryParse(ConfigurationManager.AppSettings[nameof(PublishedGameLookupSeconds)],
                         System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out seconds) && seconds >= 0
                     ? seconds
-                    : 5;
+                    : 10;
+            }
+        }
+
+        /// <summary>
+        /// The file that keeps what was worked out about published games, for good: one line
+        /// for each game version with the game id, the version and the result. A version that
+        /// is in it is never looked up on a feed again. To have one looked up again, remove
+        /// its line and restart the service.
+        /// </summary>
+        public string PublishedGameIndexFile {
+            get {
+                var value = ConfigurationManager.AppSettings[nameof(PublishedGameIndexFile)];
+                if (!string.IsNullOrWhiteSpace(value)) return value.Trim();
+
+                return System.IO.Path.Combine(
+                    System.Environment.GetFolderPath(System.Environment.SpecialFolder.CommonApplicationData),
+                    "Octgn", "GameService", "published-games.txt");
             }
         }
     }

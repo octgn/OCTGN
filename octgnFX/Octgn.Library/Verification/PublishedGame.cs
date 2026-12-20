@@ -10,14 +10,26 @@ namespace Octgn.Library.Verification
     public enum PublishedGameStatus
     {
         /// <summary>
-        /// Nothing to check against: the game isn't on a feed the service reads, the feed couldn't
-        /// be read, or there is no hosting service at all, as in a LAN game.
+        /// Nothing to check against: the game isn't on a feed the service reads, or there is no
+        /// hosting service at all, as in a LAN game.
         /// </summary>
         None = 0,
         /// <summary>The published package of this version was found and hashed.</summary>
         Known = 1,
         /// <summary>The game is published, but not in this version.</summary>
         UnknownVersion = 2,
+        /// <summary>
+        /// It could not be found out whether there is a published copy: a feed could not be
+        /// read, or did not answer in time. This is not an answer about the game, so it is
+        /// never remembered and never handed to a game server.
+        /// </summary>
+        Unavailable = 3,
+        /// <summary>
+        /// The feeds have not been asked yet: other lookups are running, and this one is still
+        /// waiting for its turn. Asking again in a moment gets the answer. Never remembered and
+        /// never handed to a game server either.
+        /// </summary>
+        Busy = 4,
     }
 
     /// <summary>
@@ -34,6 +46,10 @@ namespace Octgn.Library.Verification
         public static readonly PublishedGame None = new PublishedGame(PublishedGameStatus.None, string.Empty);
 
         public static readonly PublishedGame UnknownVersion = new PublishedGame(PublishedGameStatus.UnknownVersion, string.Empty);
+
+        public static readonly PublishedGame Unavailable = new PublishedGame(PublishedGameStatus.Unavailable, string.Empty);
+
+        public static readonly PublishedGame Busy = new PublishedGame(PublishedGameStatus.Busy, string.Empty);
 
         private PublishedGame(PublishedGameStatus status, string fingerprint) {
             Status = status;
@@ -52,6 +68,15 @@ namespace Octgn.Library.Verification
             if (manifest == null) throw new ArgumentNullException(nameof(manifest));
 
             return new PublishedGame(PublishedGameStatus.Known, ClientFingerprint.Combine(GameManifest.CurrentFormat, manifest.Hash));
+        }
+
+        /// <summary>
+        /// A published copy whose fingerprint was worked out earlier and written down, in the
+        /// form <see cref="Fingerprint"/> has.
+        /// </summary>
+        /// <returns>False when the value is not a fingerprint.</returns>
+        public static bool TryKnown(string fingerprint, out PublishedGame published) {
+            return TryParseArgument(fingerprint, out published) && published.Status == PublishedGameStatus.Known;
         }
 
         /// <summary>

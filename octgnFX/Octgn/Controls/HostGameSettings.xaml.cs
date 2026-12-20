@@ -9,6 +9,7 @@ using System.Windows.Forms;
 using Octgn.Core;
 using Octgn.Core.DataManagers;
 using Octgn.Library.Exceptions;
+using Octgn.Library.Verification;
 using Octgn.ViewModels;
 using log4net;
 using UserControl = System.Windows.Controls.UserControl;
@@ -335,8 +336,15 @@ namespace Octgn.Controls
             try {
                 result = await lobbyClient.HostGame(req);
             } catch (ErrorResponseException ex) {
-                if (ex.Code != ErrorResponseCodes.UserOffline) throw;
-                throw new UserMessageException("The Game Service is currently offline. Please try again.");
+                if (ex.Code == ErrorResponseCodes.UserOffline)
+                    throw new UserMessageException("The Game Service is currently offline. Please try again.");
+
+                // The hosting service could not look the published game up in time. It says
+                // so in these words, and they tell the host what to do, so they are shown.
+                if (ex.Message != null && ex.Message.Contains(VerificationText.PublishedVersionNotCheckedYet))
+                    throw new UserMessageException(VerificationText.PublishedVersionNotCheckedYet);
+
+                throw;
             }
 
             var launchedEngine = await Program.JodsEngine.HostGame(

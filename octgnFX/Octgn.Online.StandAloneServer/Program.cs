@@ -31,6 +31,7 @@ namespace Octgn.Online.StandAloneServer
         internal static int BroadcastPort = 21234;
         private static string ReadyPipe;
         private static string PublishedArgument;
+        private static string PublishedVersionsArgument;
 
         private static Config _config;
         static void Main(string[] args) {
@@ -58,6 +59,15 @@ namespace Octgn.Online.StandAloneServer
                     Log.Error($"The published game argument '{PublishedArgument}' can't be read. Players are compared with the host instead.");
                 }
                 Log.Info($"Published game: {_config.Published}");
+
+                PublishedVersions publishedVersions;
+                if (PublishedVersions.TryParseArgument(PublishedVersionsArgument, out publishedVersions)) {
+                    _config.PublishedVersions = publishedVersions;
+                } else {
+                    // The table still opens. Only players with the version the table plays can join it.
+                    Log.Error($"The published versions argument '{PublishedVersionsArgument}' can't be read. Players with another version of the game can't be checked.");
+                }
+                Log.Info($"Other published versions: {_config.PublishedVersions}");
 
                 Log.Info("Starting program");
                 using (var program = new Program()) {
@@ -156,6 +166,7 @@ namespace Octgn.Online.StandAloneServer
                 .Add("broadcastport=", "Port it broadcasts on", x => BroadcastPort = int.Parse(x))
                 .Add("ready-pipe=", "Local startup response pipe", x => ReadyPipe = Guid.ParseExact(x, "N").ToString("N"))
                 .Add("published=", "From the hosting service: the fingerprint of the published game files, or 'unknown' when this version of the game isn't published", x => PublishedArgument = x)
+                .Add("publishedversions=", "From the hosting service: the other published versions of the game and the fingerprint of each, as in 1.2.0.0=1:abc,1.3.0.0=1:def", x => PublishedVersionsArgument = x)
                 .Add("spectators", "Allow spectators?", x => HostedGame.Spectators = true);
 
             try {

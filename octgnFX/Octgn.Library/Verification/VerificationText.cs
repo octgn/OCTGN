@@ -26,6 +26,13 @@ namespace Octgn.Library.Verification
             = "Some of this game's files could not be read while the table was opening. Close this table and join it again.";
 
         /// <summary>
+        /// Why a table was not opened on a hosting service: the service was too busy to look the
+        /// published version of the game up in time. The lookup carries on, so trying again helps.
+        /// </summary>
+        public const string PublishedVersionNotCheckedYet
+            = "OCTGN could not check the published version of this game just now. Please try to host again in a moment.";
+
+        /// <summary>
         /// The notice for the whole table, or null when there is nothing to say.
         /// </summary>
         public static string TableNotice(TableVerification mode) {
@@ -37,7 +44,7 @@ namespace Octgn.Library.Verification
                     return "This game can't be checked against a published version, so each player's game files are compared with the host's copy instead. "
                         + "A difference is shown next to the player. It can't show whose copy was changed, the player's or the host's.";
                 case TableVerification.Published:
-                    return "Every player's game files are checked against the published version of this game.";
+                    return "Every player's game files are checked against the published version of the game they have.";
                 default:
                     return null;
             }
@@ -60,8 +67,10 @@ namespace Octgn.Library.Verification
                     if (ClientFingerprint.Matches(tableFingerprint, playerFingerprint)) return null;
                     return isHost ? "Files changed" : "Differs from host";
                 case TableVerification.Published:
-                    if (ClientFingerprint.Matches(tableFingerprint, playerFingerprint)) return null;
-                    return "Differs from published";
+                    // The server lets nobody in whose files are not published ones. A player
+                    // who differs from the table here has another version of the game, and was
+                    // checked against the published copy of that version.
+                    return null;
                 default:
                     return null;
             }
@@ -81,10 +90,6 @@ namespace Octgn.Library.Verification
                 return isLocal
                     ? "You are running OCTGN in developer mode. Your game files are not verified, and the other players are told so."
                     : who + " is running OCTGN in developer mode. Their game files are not verified and can be changed while playing.";
-            }
-
-            if (mode == TableVerification.Published) {
-                return whose + " game files are not the same as the published version of this game.";
             }
 
             if (isHost) {

@@ -53,6 +53,7 @@ namespace Octgn.Library.Localization
         string ServerMessage__DeveloperModeNotAllowed { get; }
         string ServerMessage__NotAPublishedVersion_Format { get; }
         string ServerMessage__NotThePublishedFiles_Format { get; }
+        string ServerMessage__NoPublishedCopyOfYourVersion_Format { get; }
 
         string UpdateMessage__CheckingGame_Format { get; }
         string UpdateMessage__UpdatingGame_Format { get; }
@@ -298,7 +299,12 @@ namespace Octgn.Library.Localization
 
         public string ServerMessage__NotThePublishedFiles_Format
         {
-            get { return "This table plays version {1} of {0}, and your game files are not the same as that published version. Update or reinstall the game and try again."; }
+            get { return "Your game files are not the same as the published version {1} of {0}. Reinstall the game and try again."; }
+        }
+
+        public string ServerMessage__NoPublishedCopyOfYourVersion_Format
+        {
+            get { return "You have version {1} of {0}. This table plays version {2} and could not find a published version {1} to check your game files against. Update the game and try again. If it is already up to date, ask the host to open a new table."; }
         }
 
         public string UpdateMessage__CheckingGame_Format

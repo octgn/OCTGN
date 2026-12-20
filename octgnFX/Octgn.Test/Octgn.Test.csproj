@@ -152,6 +152,8 @@
     <Compile Include="Library\Verification\GameManifestTests.cs" />
     <Compile Include="Library\Verification\GameSnapshotTests.cs" />
     <Compile Include="Library\Verification\PublishedGameCatalogTests.cs" />
+    <Compile Include="Library\Verification\PublishedGameIndexTests.cs" />
+    <Compile Include="Library\Verification\PublishedVersionsTests.cs" />
     <Compile Include="Library\Verification\PublishedGameTests.cs" />
     <Compile Include="Library\Verification\VerificationTextTests.cs" />
     <Compile Include="Library\Networking\GameBroadcastingTests.cs" />
@@ -169,6 +171,10 @@
     <Compile Include="Server\ScriptVerificationTests.cs" />
     <Compile Include="Server\ServerPortReuseTests.cs" />
     <Compile Include="Server\HostedGameProcessTests.cs" />
+    <Compile Include="Server\ServerArgumentsTests.cs" />
+    <Compile Include="..\Octgn.Online.StandAloneServer\Mono.Options.Options.cs">
+      <Link>Server\Mono.Options.Options.cs</Link>
+    </Compile>
     <Compile Include="Server\ServerShutdownTests.cs" />
     <Compile Include="Utils\HttpEcho.cs" />
     <Compile Include="VersionTest.cs" />

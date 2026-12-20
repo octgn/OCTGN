@@ -18,6 +18,12 @@ namespace Octgn.Server
         /// </summary>
         public PublishedGame Published { get; set; } = PublishedGame.None;
 
+        /// <summary>
+        /// The published copies of the other versions of the game that the hosting service
+        /// knows. A player who has one of those versions is checked against it.
+        /// </summary>
+        public PublishedVersions PublishedVersions { get; set; } = PublishedVersions.None;
+
         public Config() {
             ServerVersion = this.GetType().Assembly.GetName().Version;
         }
