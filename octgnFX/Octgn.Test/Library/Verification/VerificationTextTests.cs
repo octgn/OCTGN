@@ -140,6 +140,7 @@ namespace Octgn.Test.Library.Verification
             texts.Add(language.ServerMessage__NoGameFingerprint);
             texts.Add(language.ServerMessage__DeveloperModeNotAllowed);
             texts.Add(VerificationText.GameFilesChangedWhileLoading);
+            texts.Add(VerificationText.GameFilesUnreadableWhileLoading);
 
             foreach (var text in texts.Where(x => x != null))
             {

@@ -188,6 +188,28 @@ namespace Octgn.Test.DataNew.FileDB
         }
 
         [Test]
+        public void ASetFileThatCannotBeRead_StopsTheLoad() {
+            Verify();
+
+            using (new FileStream(SetOf(_game, _b), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                var error = Assert.Throws<UserMessageException>(() => Sets(_game));
+                Assert.AreEqual(VerificationText.GameFilesUnreadableWhileLoading, error.Message);
+            }
+
+            // Nothing was kept from the failed load.
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+        }
+
+        [Test]
+        public void AFileThatCannotBeRead_OutsideTheVerifiedGame_FailsAsItAlwaysDid() {
+            Verify();
+
+            using (new FileStream(SetOf(_otherGame, _a), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                Assert.Catch<IOException>(() => VerifiedGameFile.OpenRead(SetOf(_otherGame, _a)));
+            }
+        }
+
+        [Test]
         public void ASetAddedAfterTheGameWasVerified_IsNotPartOfTheGame() {
             Verify();
 
