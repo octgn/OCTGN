@@ -1492,6 +1492,43 @@ namespace Octgn.Server
 			}
 		}
 	}
+
+    public void VerificationMode(byte mode, string tableFingerprint)
+    {
+		Log.Debug($"SERVER OUT: {nameof(VerificationMode)}");
+		using(var stream = new MemoryStream(512)) {
+			stream.Seek(4, SeekOrigin.Begin);
+			using(var writer = new BinaryWriter(stream)) {
+				writer.Write(_socket?.Server.Context.State.IsMuted ?? 0);
+				writer.Write((byte)112);
+				writer.Write(mode);
+				writer.Write(tableFingerprint);
+				writer.Flush(); writer.Seek(0, SeekOrigin.Begin);
+				writer.Write((int)stream.Length);
+				writer.Close();
+				Send(stream.ToArray());
+			}
+		}
+	}
+
+    public void PlayerFingerprint(byte playerId, string fingerprint, bool devMode)
+    {
+		Log.Debug($"SERVER OUT: {nameof(PlayerFingerprint)}");
+		using(var stream = new MemoryStream(512)) {
+			stream.Seek(4, SeekOrigin.Begin);
+			using(var writer = new BinaryWriter(stream)) {
+				writer.Write(_socket?.Server.Context.State.IsMuted ?? 0);
+				writer.Write((byte)113);
+				writer.Write(playerId);
+				writer.Write(fingerprint);
+				writer.Write(devMode);
+				writer.Flush(); writer.Seek(0, SeekOrigin.Begin);
+				writer.Write((int)stream.Length);
+				writer.Close();
+				Send(stream.ToArray());
+			}
+		}
+	}
 	}
 
 	class BinarySenderStub : BaseBinaryStub

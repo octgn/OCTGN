@@ -20,6 +20,7 @@ using Octgn.Play.State;
 using Octgn.Controls;
 using Octgn.Play.Gui;
 using Octgn.DataNew.Entities;
+using Octgn.Library.Verification;
 using Card = Octgn.Play.Card;
 using Counter = Octgn.Play.Counter;
 using Group = Octgn.Play.Group;
@@ -290,6 +291,44 @@ namespace Octgn.Networking
             }
             Player.FireLocalPlayerWelcomed();
             Program.GameEngine.OnWelcomed(gameSessionId, gameName, waitForGameState);
+        }
+
+        /// <summary>
+        /// The server says how the players' game files are verified at this table.
+        /// </summary>
+        public void VerificationMode(byte mode, string tableFingerprint)
+        {
+            // Not written to the replay. It is about the people at the table, not about the game played.
+            var verification = Enum.IsDefined(typeof(TableVerification), mode)
+                ? (TableVerification)mode
+                : TableVerification.Unknown;
+
+            if (!Program.GameEngine.OnVerification(verification, tableFingerprint)) return;
+
+            var notice = Program.GameEngine.VerificationNotice;
+            if (notice == null) return;
+
+            if (verification == TableVerification.Developer)
+                Program.GameMess.Warning("{0}", notice);
+            else
+                Program.GameMess.System("{0}", notice);
+        }
+
+        /// <summary>
+        /// The server passes on what a player reported about their game files.
+        /// </summary>
+        public void PlayerFingerprint(byte playerId, string fingerprint, bool devMode)
+        {
+            // Not written to the replay, see VerificationMode.
+            var player = Player.FindIncludingSpectators(playerId);
+            if (player == null)
+            {
+                Log.Warn($"[PlayerFingerprint] Player {playerId} not found.");
+                return;
+            }
+
+            if (player.SetFingerprint(fingerprint, devMode))
+                Program.GameMess.Warning("{0}", player.VerificationDetail);
         }
 
         public void NewPlayer(byte id, string nick, string userId, ulong pkey, bool invertedTable, bool spectator)

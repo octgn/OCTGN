@@ -15,6 +15,7 @@ using log4net;
 using Octgn.Core.DataExtensionMethods;
 using Octgn.Core.Play;
 using Octgn.DataNew.Entities;
+using Octgn.Library.Verification;
 using Octgn.Site.Api;
 
 namespace Octgn.Play
@@ -217,6 +218,78 @@ namespace Octgn.Play
         }
 
         public bool CanKick { get; private set; }
+
+        // What the server said this player reported about their game files. Null until it has.
+        private string _gameFingerprint;
+        private bool _developerMode;
+        private string _verificationBadge;
+        private string _verificationDetail;
+
+        /// <summary>
+        /// A few words to show next to the player when their game files can't be vouched for,
+        /// otherwise null.
+        /// </summary>
+        public string VerificationBadge
+        {
+            get { return _verificationBadge; }
+        }
+
+        /// <summary>
+        /// The full sentence behind <see cref="VerificationBadge"/>.
+        /// </summary>
+        public string VerificationDetail
+        {
+            get { return _verificationDetail; }
+        }
+
+        public bool HasVerificationBadge
+        {
+            get { return _verificationBadge != null; }
+        }
+
+        /// <summary>
+        /// The server passed on what this player reported about their game files.
+        /// </summary>
+        /// <returns>True if there is now something new to warn about.</returns>
+        internal bool SetFingerprint(string fingerprint, bool developerMode)
+        {
+            _gameFingerprint = fingerprint ?? string.Empty;
+            _developerMode = developerMode;
+
+            return RefreshVerification();
+        }
+
+        /// <summary>
+        /// Works out again what to show next to the player.
+        /// </summary>
+        /// <returns>True if there is now something new to warn about.</returns>
+        internal bool RefreshVerification()
+        {
+            string badge = null;
+            string detail = null;
+
+            // A table somebody opened for themselves has nobody to compare with.
+            var engine = Program.GameEngine;
+            if (engine != null && !engine.IsLocal)
+            {
+                var isHost = Id == 1;
+                var isLocal = this == LocalPlayer;
+                badge = VerificationText.PlayerBadge(engine.Verification, engine.TableFingerprint, _gameFingerprint, _developerMode, isHost);
+                // The badge starts with a warning sign.
+                if (badge != null) badge = "\u26A0 " + badge;
+                detail = VerificationText.PlayerDetail(engine.Verification, engine.TableFingerprint, _gameFingerprint, _developerMode, isHost, Name, isLocal);
+            }
+
+            if (badge == _verificationBadge && detail == _verificationDetail) return false;
+
+            _verificationBadge = badge;
+            _verificationDetail = detail;
+            OnPropertyChanged("VerificationBadge");
+            OnPropertyChanged("VerificationDetail");
+            OnPropertyChanged("HasVerificationBadge");
+
+            return detail != null;
+        }
 
         public bool IsHostOrLocal
         {

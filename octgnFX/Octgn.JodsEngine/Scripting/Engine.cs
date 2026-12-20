@@ -26,6 +26,7 @@ using Octgn.Core.DataExtensionMethods;
 using log4net;
 using Octgn.Library.Scripting;
 using Octgn.Library;
+using Octgn.Library.Verification;
 
 namespace Octgn.Scripting
 {
@@ -84,11 +85,11 @@ namespace Octgn.Scripting
         {
             Log.DebugFormat("Creating scripting engine: forTesting={0}", testing);
             //AppDomain sandbox = CreateSandbox(testing);
-            _engine = Python.CreateEngine();
+            _engine = CreatePythonEngine();
             //_engine.SetTrace(OnTraceback);
             _outputWriter = new StreamWriter(_outputStream);
             _engine.Runtime.IO.SetOutput(_outputStream, _outputWriter);
-            _engine.SetSearchPaths(new[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"Scripting\Lib") });
+            _engine.SetSearchPaths(new[] { PythonFileSource.LibraryDirectory });
 
             var workingDirectory = Directory.GetCurrentDirectory();
             Log.DebugFormat("Setting working directory: {0}", workingDirectory);
@@ -99,6 +100,9 @@ namespace Octgn.Scripting
                 search.Add(workingDirectory);
                 _engine.SetSearchPaths(search);
             }
+            // Scripts import Python files from the game's own folder only, in developer mode too.
+            PythonFileSource.UseGameDirectory(Program.GameEngine != null ? workingDirectory : null);
+            PythonFileSource.ImportRefused = ReportRefusedImport;
             //var workingDirectory = Directory.GetCurrentDirectory();
             if (Program.GameEngine != null)
             {
@@ -126,30 +130,52 @@ namespace Octgn.Scripting
             }
             
             Log.Debug("Loading Scripts...");
-            foreach (var script in Program.GameEngine.Definition.GetScripts().ToArray())
+            // In the order the game declares them. A verified table reads each script from the
+            // copy that was hashed, so a script that was deleted since still runs.
+            foreach (var declaredPath in Program.GameEngine.Definition.Scripts)
             {
+                if (!DeclaredScript.IsAllowed(declaredPath))
+                {
+                    // The same in developer mode, so that a game can't depend on a script
+                    // that the players' tables would not run.
+                    Program.GameMess.Warning("Could not load script " + declaredPath + ": " + DeclaredScript.Rule + ".");
+                    continue;
+                }
+
+                var scriptPath = PythonFileSource.GameScriptPath(workingDirectory, declaredPath);
                 try
                 {
-                    Log.DebugFormat("Loading Script {0}", script.Path);
-                    var str = File.ReadAllText(script.Path);
+                    Log.DebugFormat("Loading Script {0}", scriptPath);
+                    // The hashed copy of the script when the game was verified, the file otherwise.
+                    var str = PythonFileSource.ReadGameScript(scriptPath);
                     str = ConvertWinforms(str);
-                    var src = _engine.CreateScriptSourceFromString(str, script.Path);
+                    var src = _engine.CreateScriptSourceFromString(str, scriptPath);
                     //var src = _engine.CreateScriptSourceFromFile(script.Path);
                     src.Execute(ActionsScope);
                     Log.DebugFormat("Script Loaded");
                 }
                 catch (Exception e)
                 {
-                    var gs = script ?? new Octgn.DataNew.Entities.GameScript()
-                    {
-                        Path = "Unknown"
-                    };
                     var eo = _engine.GetService<ExceptionOperations>();
                     var error = eo.FormatException(e);
-                    Program.GameMess.Warning("Could not load script " + gs.Path + Environment.NewLine + error);
+                    Program.GameMess.Warning("Could not load script " + scriptPath + Environment.NewLine + error);
                 }
             }
             Log.Debug("Scripts Loaded.");
+        }
+
+        /// <summary>
+        /// Creates the Python engine with a host that decides which Python files an import can
+        /// see. See <see cref="PythonFileSource"/>.
+        /// </summary>
+        private static ScriptEngine CreatePythonEngine()
+        {
+            return VerifiedScriptHost.CreateEngine();
+        }
+
+        private static void ReportRefusedImport(string path)
+        {
+            Program.GameMess.Warning("Could not import " + path + ": " + DeclaredScript.Rule + ".");
         }
 
         public TracebackDelegate OnTraceback(TraceBackFrame frame, string result, object payload)

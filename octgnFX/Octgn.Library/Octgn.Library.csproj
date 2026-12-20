@@ -95,6 +95,11 @@
     <Compile Include="ExtensionMethods\StringExtensionMethods.cs" />
     <Compile Include="FeedProvider.cs" />
     <Compile Include="ISimpleConfig.cs" />
+    <Compile Include="Verification\ClientFingerprint.cs" />
+    <Compile Include="Verification\DeclaredScript.cs" />
+    <Compile Include="Verification\GameManifest.cs" />
+    <Compile Include="Verification\GameSnapshot.cs" />
+    <Compile Include="Verification\VerificationText.cs" />
     <Compile Include="LimitedMemoryAppender.cs" />
     <Compile Include="Localization\ILanguageDictionary.cs" />
     <Compile Include="Localization\L.cs" />

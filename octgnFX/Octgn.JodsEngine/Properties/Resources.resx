@@ -121,6 +121,24 @@
   <data name="CaseInsensitiveDict" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\scripting\caseinsensitivedict.py;System.String, mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089;utf-8</value>
   </data>
+  <data name="PyLib_abc" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\abc.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="PyLib_bisect" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\bisect.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="PyLib_collections" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\collections.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="PyLib_heapq" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\heapq.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="PyLib_keyword" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\keyword.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
+  <data name="PyLib__abcoll" type="System.Resources.ResXFileRef, System.Windows.Forms">
+    <value>..\Scripting\Lib\_abcoll.py;System.Byte[], mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </data>
   <data name="Error" type="System.Resources.ResXFileRef, System.Windows.Forms">
     <value>..\Resources\109_AllAnnotations_Error_24x24_72.png;System.Drawing.Bitmap, System.Drawing, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b03f5f7f11d50a3a</value>
   </data>

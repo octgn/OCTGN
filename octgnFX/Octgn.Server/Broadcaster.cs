@@ -693,5 +693,23 @@ namespace Octgn.Server
 			}
 		}
 	}
+
+	public void VerificationMode(byte mode, string tableFingerprint)
+	{
+		foreach(var ply in _players.Players){
+			if(ply.Connected){
+				ply.Rpc.VerificationMode(mode, tableFingerprint);
+			}
+		}
+	}
+
+	public void PlayerFingerprint(byte playerId, string fingerprint, bool devMode)
+	{
+		foreach(var ply in _players.Players){
+			if(ply.Connected){
+				ply.Rpc.PlayerFingerprint(playerId, fingerprint, devMode);
+			}
+		}
+	}
 	}
 }

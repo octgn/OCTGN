@@ -568,4 +568,18 @@
 	<param name="group" type="Group" />
 	<param name="state" type="string" />
   </msg>
+  <msg name="GameFingerprint" server="true" allowedbyspectator="true" anonymous="true">
+    <param name="format" type="string" />
+    <param name="hash" type="string" />
+    <param name="devMode" type="bool" />
+  </msg>
+  <msg name="VerificationMode" client="true" allowedbyspectator="true">
+    <param name="mode" type="byte" />
+    <param name="tableFingerprint" type="string" />
+  </msg>
+  <msg name="PlayerFingerprint" client="true" allowedbyspectator="true">
+    <param name="playerId" type="byte" />
+    <param name="fingerprint" type="string" />
+    <param name="devMode" type="bool" />
+  </msg>
 </protocol>

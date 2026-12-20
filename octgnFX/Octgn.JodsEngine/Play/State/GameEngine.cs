@@ -22,6 +22,7 @@ using Octgn.DataNew.Entities;
 using Octgn.Extentions;
 using Octgn.Library;
 using Octgn.Library.Exceptions;
+using Octgn.Library.Verification;
 using Octgn.Scripting;
 
 using Card = Octgn.Play.Card;
@@ -189,11 +190,15 @@ namespace Octgn
         /// <summary>
         /// Reads all of the game's card data now, instead of when something first asks for a
         /// card. Outside developer mode the engine keeps what it has loaded, so from here on
-        /// the game does not depend on its files.
+        /// the game does not depend on its files. A verified game was loaded from the bytes
+        /// that were hashed, and those are let go here: the cards are what is kept.
         /// </summary>
         private void LoadCardData()
         {
             var sets = Definition.Sets().ToArray();
+
+            var snapshot = GameSnapshot.Current;
+            if (snapshot != null) snapshot.ReleaseCardData();
 
             Log.Info($"Loaded {sets.Length} sets of {Definition.Name}");
         }
@@ -490,6 +495,91 @@ namespace Octgn
 
         public bool IsWelcomed { get; private set; }
 
+        /// <summary>
+        /// How the server verifies the players' game files at this table. It stays
+        /// <see cref="TableVerification.Unknown"/> on a server that is too old to say.
+        /// </summary>
+        public TableVerification Verification { get; private set; } = TableVerification.Unknown;
+
+        /// <summary>
+        /// What every player's files are compared with, as the server reported it.
+        /// </summary>
+        public string TableFingerprint { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// What to tell the players about how this table is verified, or null when there is nothing to tell.
+        /// A table somebody opened for themselves, to try a deck or to test a game, has nobody to tell.
+        /// </summary>
+        public string VerificationNotice => IsLocal ? null : VerificationText.TableNotice(Verification);
+
+        public bool IsDeveloperTable => Verification == TableVerification.Developer;
+
+        /// <summary>
+        /// Whether the table shows, for as long as it is open, that it runs in developer mode.
+        /// </summary>
+        public bool ShowDeveloperTableBanner => IsDeveloperTable && !IsLocal;
+
+        /// <summary>
+        /// Whether the lobby shows <see cref="VerificationNotice"/> as a plain note. A developer
+        /// table shows it as a banner instead.
+        /// </summary>
+        public bool ShowQuietVerificationNotice => VerificationNotice != null && !IsDeveloperTable;
+
+        /// <summary>
+        /// The server said how the table is verified.
+        /// </summary>
+        /// <returns>True if that is news, false if it only repeated what was known, as it does on a reconnect.</returns>
+        public bool OnVerification(TableVerification verification, string tableFingerprint) {
+            tableFingerprint = tableFingerprint ?? string.Empty;
+
+            if (verification == Verification && tableFingerprint == TableFingerprint) return false;
+
+            Verification = verification;
+            TableFingerprint = tableFingerprint;
+
+            OnPropertyChanged(nameof(Verification));
+            OnPropertyChanged(nameof(TableFingerprint));
+            OnPropertyChanged(nameof(VerificationNotice));
+            OnPropertyChanged(nameof(IsDeveloperTable));
+            OnPropertyChanged(nameof(ShowDeveloperTableBanner));
+            OnPropertyChanged(nameof(ShowQuietVerificationNotice));
+
+            foreach (var player in Player.All.Union(Player.Spectators).ToArray()) {
+                player.RefreshVerification();
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Tells the server which game files this client runs. It has to reach the server before
+        /// Hello or HelloAgain does.
+        /// </summary>
+        private void SendGameFingerprint(Octgn.Networking.IClient client) {
+            if (IsReplay) return;
+
+            client.Rpc.GameFingerprint(GameManifest.CurrentFormat, GetGameHash(), Program.DeveloperMode);
+        }
+
+        private string GetGameHash() {
+            // A table normally runs from the snapshot, so its hash is the hash of what runs.
+            var snapshot = GameSnapshot.Current;
+            if (snapshot != null) return snapshot.Hash;
+
+            // Developer mode and a local table read the files from disk as they go.
+            // They report what is on disk right now.
+            try {
+                var gameDirectory = Path.Combine(Config.Instance.Paths.DatabasePath, Definition.Id.ToString());
+                if (!Directory.Exists(gameDirectory)) return string.Empty;
+
+                return GameSnapshot.Capture(gameDirectory).Hash;
+            } catch (Exception ex) {
+                Log.Warn("Could not hash the game files", ex);
+
+                return string.Empty;
+            }
+        }
+
         private string _historyPath = null;
         private string _replayPath = null;
         private string _logPath = null;
@@ -677,6 +767,7 @@ namespace Octgn
             if (Spectator == false && allPlayers.Length <= 0) throw new InvalidOperationException($"All player count is {allPlayers.Length}");
 
             // Register oneself to the server
+            SendGameFingerprint(client);
             Version oversion = Const.OctgnVersion;
             client.Rpc.Hello(Nickname, localPlayer.UserId,
                                      localPlayer.PublicKey,
@@ -710,6 +801,7 @@ namespace Octgn
             //throw new NotImplementedException();
             // Register oneself to the server
             this.gameStateCount = 0;
+            SendGameFingerprint(Program.Client);
             Version oversion = Const.OctgnVersion;
             Program.Client.Rpc.HelloAgain(Player.LocalPlayer.Id, this.Nickname, Player.LocalPlayer.UserId, Player.LocalPlayer.PublicKey,
                                      Const.ClientName, oversion, oversion,

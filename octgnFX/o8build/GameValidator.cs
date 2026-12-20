@@ -18,6 +18,7 @@
 
     using Octgn.Library;
     using Octgn.Library.Exceptions;
+    using Octgn.Library.Verification;
     using Octgn.ProxyGenerator;
     using System.Xml;
     using System.Text.RegularExpressions;
@@ -157,6 +158,12 @@
                     if (String.IsNullOrWhiteSpace(s.src))
                     {
                         throw GenerateEmptyAttributeException("Script", "src");
+                    }
+
+                    // OCTGN does not run any other script, at a table or in developer mode.
+                    if (!DeclaredScript.IsAllowed(s.src))
+                    {
+                        throw new UserMessageException("Script {0} can't be used: {1}.", s.src, DeclaredScript.Rule);
                     }
 
                     path = Path.Combine(Directory.FullName, s.src.Trim('\\', '/'));

@@ -14,6 +14,7 @@ using Octgn.DataNew.Entities;
 using Octgn.DataNew.FileDB;
 using Octgn.Library;
 using Octgn.Library.Exceptions;
+using Octgn.Library.Verification;
 using Octgn.ProxyGenerator;
 using Octgn.ProxyGenerator.Definitions;
 using Regex = System.Text.RegularExpressions;
@@ -34,7 +35,8 @@ namespace Octgn.DataNew
             var root_dir = new FileInfo(fileName).Directory.FullName;
             game g = null;
             var fileHash = "";
-            using (var fs = File.Open(fileName, FileMode.Open, FileAccess.Read, FileShare.Read))
+            // Parses the hashed copy of the definition when the game was verified, the file otherwise.
+            using (var fs = VerifiedGameFile.OpenRead(fileName))
             {
                 g = (game)serializer.Deserialize(fs);
                 if (g == null)
@@ -1436,7 +1438,8 @@ namespace Octgn.DataNew
             //timer.Start();
             var ret = new Set();
             var directory = new FileInfo(fileName).Directory.FullName;
-            using (var fs = File.Open(fileName, FileMode.Open, FileAccess.Read, FileShare.Read))
+            // When the game was verified this is the card data that was hashed, not the file.
+            using (var fs = VerifiedGameFile.OpenRead(fileName))
             {
                 var settings = new XmlReaderSettings();
                 settings.Schemas.Add(SetSchema);
@@ -2025,7 +2028,7 @@ namespace Octgn.DataNew
             {
                 Path = fileName,
                 GameId = GameId,
-                Script = File.ReadAllText(fileName)
+                Script = GameSnapshot.ReadAllText(fileName)
             };
             return ret;
         }

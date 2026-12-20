@@ -49,6 +49,8 @@ namespace Octgn.Library.Localization
         string ServerMessage__CanNotBootPlayerDoesNotExist { get; }
         string ServerMessage__CanNotBootNotHost { get; }
         string ServerMessage__PlayerKicked { get; }
+        string ServerMessage__NoGameFingerprint { get; }
+        string ServerMessage__DeveloperModeNotAllowed { get; }
 
         string UpdateMessage__CheckingGame_Format { get; }
         string UpdateMessage__UpdatingGame_Format { get; }
@@ -275,6 +277,16 @@ namespace Octgn.Library.Localization
         public string ServerMessage__PlayerKicked
         {
             get { return "Player {0} was kicked: {1}"; }
+        }
+
+        public string ServerMessage__NoGameFingerprint
+        {
+            get { return "Your copy of OCTGN didn't report which game files it uses, so it can't join this table. Update OCTGN and try again."; }
+        }
+
+        public string ServerMessage__DeveloperModeNotAllowed
+        {
+            get { return "You are running OCTGN in developer mode, and this table doesn't allow it. Only a table whose host runs in developer mode does. Start OCTGN normally to join this one."; }
         }
 
         public string UpdateMessage__CheckingGame_Format
