@@ -266,6 +266,16 @@ namespace Octgn.Test.DataNew.FileDB
         }
 
         [Test]
+        public void AFileThatFailedToLoadBeforeTheGameWasVerified_IsTriedAgain() {
+            _config.RememberFailedLoad(SetOf(_game, _b));
+            Assert.IsTrue(_config.HasFailedToLoad(SetOf(_game, _b)));
+
+            Verify();
+
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+        }
+
+        [Test]
         public void AfterTheLoad_TheGameNoLongerDependsOnItsFiles() {
             Verify();
             Sets(_game);

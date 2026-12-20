@@ -77,6 +77,11 @@
                 {
                     _keptSearchIndex.Clear();
                     _keptSearchIndexSnapshot = snapshot;
+                    // What failed to load before the game was verified gets its try as verified.
+                    lock (_failedLoads)
+                    {
+                        _failedLoads.Clear();
+                    }
                 }
 
                 DirectoryInfo[] index;

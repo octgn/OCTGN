@@ -94,6 +94,79 @@ namespace Octgn.Test.OctgnApp.Scripting
         }
 
         [Test]
+        public void WithASnapshot_FoldersOfTheGameExist_WhateverIsOnDisk() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var scripts = Path.Combine(_gameDirectory, "Scripts");
+
+            Directory.Delete(scripts, true);
+            Directory.CreateDirectory(Path.Combine(_gameDirectory, "Added"));
+
+            Assert.IsTrue(PythonFileSource.IsVerifiedFolder(_gameDirectory));
+            Assert.IsTrue(PythonFileSource.IsVerifiedFolder(scripts));
+            Assert.IsTrue(PythonFileSource.IsVerifiedFolder(scripts + Path.DirectorySeparatorChar));
+            Assert.IsFalse(PythonFileSource.IsVerifiedFolder(Path.Combine(_gameDirectory, "Added")));
+            Assert.IsFalse(PythonFileSource.IsVerifiedFolder(Path.GetDirectoryName(_gameDirectory)));
+            Assert.IsFalse(PythonFileSource.IsVerifiedFolder(null));
+        }
+
+        [Test]
+        public void TheLibraryFolder_AlwaysExists() {
+            Assert.IsTrue(PythonFileSource.IsVerifiedFolder(PythonFileSource.LibraryDirectory));
+            Assert.IsFalse(PythonFileSource.IsVerifiedFolder(_gameDirectory));
+        }
+
+        [Test]
+        public void WithASnapshot_AnImportFindsWhatWasHashed_WhateverIsOnDisk() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var scripts = Path.Combine(_gameDirectory, "Scripts");
+            Directory.Delete(scripts, true);
+            Write("Scripts/late.py", "x = 1\n");
+
+            string[] entries;
+            // A hashed file is found, spelled as it was asked for.
+            Assert.IsTrue(PythonFileSource.TryFindForImport(scripts, "Helper.py", true, false, out entries));
+            CollectionAssert.AreEqual(new[] { Path.Combine(scripts, "Helper.py") }, entries);
+            // A file added later is not.
+            Assert.IsTrue(PythonFileSource.TryFindForImport(scripts, "late.py", true, false, out entries));
+            Assert.IsEmpty(entries);
+            // A folder that held hashed files is found.
+            Assert.IsTrue(PythonFileSource.TryFindForImport(_gameDirectory, "Scripts", false, true, out entries));
+            CollectionAssert.AreEqual(new[] { scripts }, entries);
+            // The library has its built-in modules and no packages.
+            Assert.IsTrue(PythonFileSource.TryFindForImport(PythonFileSource.LibraryDirectory, "collections.py", true, false, out entries));
+            Assert.AreEqual(1, entries.Length);
+            Assert.IsTrue(PythonFileSource.TryFindForImport(PythonFileSource.LibraryDirectory, "collections", false, true, out entries));
+            Assert.IsEmpty(entries);
+        }
+
+        [Test]
+        public void AnImport_LeavesOtherQuestionsToTheDisk() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            var scripts = Path.Combine(_gameDirectory, "Scripts");
+
+            string[] entries;
+            // A script listing a folder.
+            Assert.IsFalse(PythonFileSource.TryFindForImport(scripts, "*", true, true, out entries));
+            Assert.IsFalse(PythonFileSource.TryFindForImport(scripts, "*.py", true, false, out entries));
+            // A file that is not Python, and a folder with nothing hashed in it.
+            Assert.IsFalse(PythonFileSource.TryFindForImport(scripts, "data.txt", true, false, out entries));
+            Assert.IsFalse(PythonFileSource.TryFindForImport(_gameDirectory, "Decks", false, true, out entries));
+            Assert.IsFalse(PythonFileSource.TryFindForImport(null, "helper.py", true, false, out entries));
+        }
+
+        [Test]
+        public void WithNoSnapshot_AnImportLooksOnDisk_ExceptInTheLibrary() {
+            var scripts = Path.Combine(_gameDirectory, "Scripts");
+
+            string[] entries;
+            Assert.IsFalse(PythonFileSource.TryFindForImport(scripts, "helper.py", true, false, out entries));
+            Assert.IsFalse(PythonFileSource.TryFindForImport(_gameDirectory, "Scripts", false, true, out entries));
+            Assert.IsFalse(PythonFileSource.TryFindForImport(PythonFileSource.LibraryDirectory, "collections", false, true, out entries));
+            Assert.IsTrue(PythonFileSource.TryFindForImport(PythonFileSource.LibraryDirectory, "collections.py", true, false, out entries));
+            Assert.AreEqual(1, entries.Length);
+        }
+
+        [Test]
         public void WithASnapshot_ScriptsAddedLaterDoNotExist() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
 

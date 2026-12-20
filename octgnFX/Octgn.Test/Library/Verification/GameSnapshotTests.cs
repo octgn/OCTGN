@@ -246,6 +246,28 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
+        public void ContainsFolder_IsTrueForFoldersThatHeldHashedFiles() {
+            Write(_gameDirectory, "Scripts/pkg/deep/inner.py", "x = 1");
+            Directory.CreateDirectory(PathOf("Decks"));
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+
+            Directory.Delete(PathOf("Scripts"), true);
+            Directory.CreateDirectory(PathOf("Added"));
+
+            Assert.IsTrue(snapshot.ContainsFolder(_gameDirectory));
+            Assert.IsTrue(snapshot.ContainsFolder(PathOf("Scripts")));
+            Assert.IsTrue(snapshot.ContainsFolder(PathOf("SCRIPTS/pkg")));
+            Assert.IsTrue(snapshot.ContainsFolder(PathOf("Scripts/pkg/deep") + Path.DirectorySeparatorChar));
+            Assert.IsFalse(snapshot.ContainsFolder(PathOf("Scripts/pkg/deep/inner.py")));
+            Assert.IsFalse(snapshot.ContainsFolder(PathOf("Scripts/pk")));
+            Assert.IsFalse(snapshot.ContainsFolder(PathOf("Decks")));
+            Assert.IsFalse(snapshot.ContainsFolder(PathOf("Added")));
+            Assert.IsFalse(snapshot.ContainsFolder(_gameDirectory + "-other"));
+            Assert.IsFalse(snapshot.ContainsFolder(Path.GetDirectoryName(_gameDirectory)));
+            Assert.IsFalse(snapshot.ContainsFolder(null));
+        }
+
+        [Test]
         public void Read_FindsTheFile_HoweverThePathIsWritten() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
             File.WriteAllText(PathOf("Scripts/actions.py"), "tampered");
