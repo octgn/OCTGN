@@ -100,6 +100,9 @@ namespace Octgn.Scripting
                 search.Add(workingDirectory);
                 _engine.SetSearchPaths(search);
             }
+            // Scripts import Python files from the game's own folder only, in developer mode too.
+            PythonFileSource.UseGameDirectory(Program.GameEngine != null ? workingDirectory : null);
+            PythonFileSource.ImportRefused = ReportRefusedImport;
             //var workingDirectory = Directory.GetCurrentDirectory();
             if (Program.GameEngine != null)
             {
@@ -170,6 +173,11 @@ namespace Octgn.Scripting
             var setup = Python.CreateRuntimeSetup(null);
             setup.HostType = typeof(VerifiedScriptHost);
             return Python.GetEngine(new ScriptRuntime(setup));
+        }
+
+        private static void ReportRefusedImport(string path)
+        {
+            Program.GameMess.Warning("Could not import " + path + ": " + DeclaredScript.Rule + ".");
         }
 
         public TracebackDelegate OnTraceback(TraceBackFrame frame, string result, object payload)

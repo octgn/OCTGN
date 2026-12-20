@@ -77,7 +77,7 @@ namespace Octgn.Scripting
                 case PythonFileOrigin.Snapshot:
                     return new MemoryStream(PythonFileSource.Read(path), false);
                 case PythonFileOrigin.Missing:
-                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the verified game.", path);
+                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the game.", path);
                 default:
                     return null;
             }
@@ -89,7 +89,7 @@ namespace Octgn.Scripting
     /// </summary>
     public enum PythonFileOrigin
     {
-        /// <summary>The file is read from disk as it is. Also the answer for any file that is not Python.</summary>
+        /// <summary>The file is read from disk as it is: a Python file of the game when no snapshot is installed, and any file that is not Python.</summary>
         Disk,
         /// <summary>One of OCTGN's own library modules, built into the OCTGN assembly.</summary>
         BuiltIn,
@@ -104,11 +104,44 @@ namespace Octgn.Scripting
     ///  - OCTGN's own library modules come from inside the OCTGN assembly, never from disk.
     ///  - While a <see cref="GameSnapshot"/> is installed, Python files in the game folder come
     ///    from the snapshot, and a Python file anywhere else does not exist.
-    ///  - With no snapshot installed, as in developer mode, other Python files are read from disk.
+    ///  - With no snapshot installed, as in developer mode, the Python files of the game that
+    ///    is running are read from disk as they are. A Python file anywhere else does not
+    ///    exist there either, so that a game can't be built on an import that the players'
+    ///    tables refuse. See <see cref="UseGameDirectory"/>.
     /// </summary>
     public static class PythonFileSource
     {
         private const string LibraryResourcePrefix = "PyLib_";
+
+        // The full path of the running game's folder with a separator at the end, or null.
+        private static volatile string _gameDirectory;
+
+        private static readonly HashSet<string> RefusedImports = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Called once for each Python file that is on disk but was kept from the scripts
+        /// because it is outside the game's folder, with its path. A game developer gets told
+        /// here why an import that used to work no longer does.
+        /// </summary>
+        public static Action<string> ImportRefused { get; set; }
+
+        /// <summary>
+        /// Names the folder of the game whose scripts run, or null when no game does. With no
+        /// snapshot installed, only Python files in this folder and the library modules can
+        /// be imported, the same as at a verified table.
+        /// </summary>
+        public static void UseGameDirectory(string gameDirectory) {
+            string root = null;
+            if (!string.IsNullOrEmpty(gameDirectory)) {
+                var separators = new[] { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+                root = Path.GetFullPath(gameDirectory).TrimEnd(separators) + Path.DirectorySeparatorChar;
+            }
+
+            _gameDirectory = root;
+            lock (RefusedImports) {
+                RefusedImports.Clear();
+            }
+        }
 
         private static readonly Lazy<Dictionary<string, byte[]>> LibraryModules
             = new Lazy<Dictionary<string, byte[]>>(LoadLibraryModules);
@@ -131,9 +164,41 @@ namespace Octgn.Scripting
             }
 
             var snapshot = GameSnapshot.Current;
-            if (snapshot == null) return PythonFileOrigin.Disk;
+            if (snapshot != null) return snapshot.Contains(path) ? PythonFileOrigin.Snapshot : PythonFileOrigin.Missing;
 
-            return snapshot.Contains(path) ? PythonFileOrigin.Snapshot : PythonFileOrigin.Missing;
+            var gameDirectory = _gameDirectory;
+            if (gameDirectory == null || IsInside(gameDirectory, path)) return PythonFileOrigin.Disk;
+
+            ReportRefusedImport(path);
+            return PythonFileOrigin.Missing;
+        }
+
+        private static bool IsInside(string directoryWithSeparator, string path) {
+            try {
+                return Path.GetFullPath(path).StartsWith(directoryWithSeparator, StringComparison.OrdinalIgnoreCase);
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException) {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// An import tries a name in every folder of its path, so most of what is asked for
+        /// was never there. Only a file that is really on disk is worth a message, once.
+        /// </summary>
+        private static void ReportRefusedImport(string path) {
+            var report = ImportRefused;
+            if (report == null) return;
+
+            try {
+                if (!File.Exists(path)) return;
+            } catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is IOException) {
+                return;
+            }
+
+            lock (RefusedImports) {
+                if (!RefusedImports.Add(path)) return;
+            }
+            report(path);
         }
 
         /// <summary>
@@ -209,7 +274,7 @@ namespace Octgn.Scripting
                 case PythonFileOrigin.Snapshot:
                     return GameSnapshot.Current.Read(path);
                 case PythonFileOrigin.Missing:
-                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the verified game.", path);
+                    throw new FileNotFoundException("This Python file is not part of OCTGN or of the game.", path);
                 default:
                     return File.ReadAllBytes(path);
             }
