@@ -114,6 +114,12 @@ namespace Octgn.Library.Verification
         // What each source has, for a while, and the reads of that which are running.
         private readonly FeedList[] _lists;
         private readonly Task<FeedList>[] _listing;
+        // Until when the list of each source is not waited for: it could not be read, or
+        // took too long. Each source counts for itself.
+        private readonly DateTime[] _listTroubleUntil;
+        // The read of a list that somebody waited for longer than a host can wait. Until it
+        // ends, nobody else waits for it.
+        private readonly Task<FeedList>[] _stuckListing;
         // When each host started lookups lately.
         private readonly Dictionary<string, Queue<DateTime>> _hostLookups = new Dictionary<string, Queue<DateTime>>(StringComparer.Ordinal);
         // Until when the feeds are taken to be in trouble: one failed, or took too long.
@@ -127,6 +133,8 @@ namespace Octgn.Library.Verification
             _sources = new List<IPublishedGameSource>(sources).ToArray();
             _lists = new FeedList[_sources.Length];
             _listing = new Task<FeedList>[_sources.Length];
+            _listTroubleUntil = new DateTime[_sources.Length];
+            _stuckListing = new Task<FeedList>[_sources.Length];
             _now = now ?? (() => DateTime.UtcNow);
             _index = index ?? new PublishedGameIndex();
             _runningLookups = runningLookups;
@@ -223,8 +231,10 @@ namespace Octgn.Library.Verification
                     lock (_lock) {
                         feeds = running != null && running.AtTheFeeds;
                         // A feed that keeps a lookup longer than a host can wait is in trouble.
-                        if (feeds) _troubleUntil = _now() + TroubleLifetime;
-                        else feeds = _troubleUntil > _now();
+                        if (feeds) {
+                            _troubleUntil = _now() + TroubleLifetime;
+                            TooSlow(_listing);
+                        } else feeds = _troubleUntil > _now();
                     }
 
                     Report(feeds
@@ -254,12 +264,36 @@ namespace Octgn.Library.Verification
             var deadline = Task.Delay(patience > TimeSpan.Zero ? patience : TimeSpan.Zero);
             var candidates = new HashSet<Version>(_index.Versions(gameId));
 
-            bool trouble;
-            var lists = StartLists(out trouble);
-            var allLists = Task.WhenAll(lists);
+            // And what is known for a while only, which is a version that is out as a
+            // pre-release: it stays one players may bring when the lists can't be read.
+            lock (_lock) {
+                var prefix = PublishedGameIndex.Key(gameId, new Version(0, 0, 0, 0));
+                prefix = prefix.Substring(0, prefix.LastIndexOf(' ') + 1);
 
-            // Feeds that are in trouble are asked, and not waited for.
-            if (!allLists.IsCompleted && !trouble) await Task.WhenAny(allLists, deadline).ConfigureAwait(false);
+                foreach (var entry in _entries) {
+                    if (entry.Value.Expires <= _now() || entry.Value.Published.Status != PublishedGameStatus.Known) continue;
+                    if (!entry.Key.StartsWith(prefix, StringComparison.Ordinal)) continue;
+
+                    candidates.Add(Version.Parse(entry.Key.Substring(prefix.Length)));
+                }
+            }
+
+            bool[] troubled, stuck;
+            var lists = StartLists(out troubled, out stuck);
+
+            // A feed that is in trouble is asked, and not waited for. That is all it changes:
+            // the lists of the other feeds are waited for as always.
+            var awaited = Task.WhenAll(lists.Where((x, i) => !troubled[i]));
+            if (!awaited.IsCompleted) {
+                await Task.WhenAny(awaited, deadline).ConfigureAwait(false);
+
+                if (!awaited.IsCompleted) {
+                    // The next tables don't wait for a list that took this long.
+                    lock (_lock) {
+                        TooSlow(lists);
+                    }
+                }
+            }
 
             foreach (var list in lists) {
                 HashSet<Version> versions;
@@ -288,13 +322,18 @@ namespace Octgn.Library.Verification
         /// read of the source, which everybody who asks meanwhile shares. A read answers null
         /// when the source could not be read, and it never fails.
         /// </summary>
-        private Task<FeedList>[] StartLists(out bool trouble) {
+        /// <param name="troubled">Which sources could not be read lately, or took too long.</param>
+        /// <param name="stuck">Which of the reads has taken too long for somebody already.</param>
+        private Task<FeedList>[] StartLists(out bool[] troubled, out bool[] stuck) {
             var lists = new Task<FeedList>[_sources.Length];
+            troubled = new bool[_sources.Length];
+            stuck = new bool[_sources.Length];
 
             lock (_lock) {
-                trouble = _troubleUntil > _now();
-
                 for (var i = 0; i < _sources.Length; i++) {
+                    stuck[i] = _listing[i] != null && _listing[i] == _stuckListing[i];
+                    troubled[i] = stuck[i] || _listTroubleUntil[i] > _now();
+
                     var list = _lists[i];
                     if (list != null && list.Expires > _now()) {
                         lists[i] = Task.FromResult(list);
@@ -315,6 +354,19 @@ namespace Octgn.Library.Verification
             }
 
             return lists;
+        }
+
+        /// <summary>
+        /// Notes which of these reads are still running: they took longer than somebody
+        /// could wait. Called with the lock.
+        /// </summary>
+        private void TooSlow(Task<FeedList>[] lists) {
+            for (var i = 0; i < lists.Length; i++) {
+                if (lists[i] == null || lists[i].IsCompleted || lists[i] != _listing[i]) continue;
+
+                _stuckListing[i] = lists[i];
+                _listTroubleUntil[i] = _now() + TroubleLifetime;
+            }
         }
 
         private FeedList ReadList(int index) {
@@ -340,10 +392,13 @@ namespace Octgn.Library.Verification
 
             lock (_lock) {
                 _listing[index] = null;
+                _stuckListing[index] = null;
 
                 if (list == null) {
                     _troubleUntil = _now() + TroubleLifetime;
+                    _listTroubleUntil[index] = _now() + TroubleLifetime;
                 } else {
+                    _listTroubleUntil[index] = DateTime.MinValue;
                     list.Expires = _now() + FeedListLifetime;
                     _lists[index] = list;
                 }
@@ -430,32 +485,39 @@ namespace Octgn.Library.Verification
                     var listed = FromLists(gameId, version);
                     if (listed != null) return Task.FromResult(listed);
 
-                    if (_running.TryGetValue(key, out running)) {
-                        if (!background && running.Background) {
-                            // A table waits for it now, so it moves to the line of the tables.
-                            running.Background = false;
-                            _backgroundRunning--;
-                            promoted = running.Promoted;
-                        }
+                    var joins = _running.TryGetValue(key, out running);
 
-                        return running.Task;
-                    }
-
-                    var busy = _troubleUntil > _now() ? PublishedGame.Unavailable : PublishedGame.Busy;
+                    // A lookup that is in the line of the tables already is simply waited for.
+                    if (joins && (background || !running.Background)) return running.Task;
 
                     if (background) {
                         // Left out for now. The next table of the game asks again.
                         if (_backgroundRunning >= BackgroundLookups + MaxWaitingBackgroundLookups) return Task.FromResult(PublishedGame.Busy);
                     } else {
+                        // One more for the line of the tables, whether it starts now or moves
+                        // over from the other line: both take a place there, and both count
+                        // for the host who asks.
                         if (_running.Count - _backgroundRunning >= _runningLookups + MaxWaitingLookups) {
                             Report($"Too many lookups are waiting, so the published copy of {gameId} {version} was not looked up.", null);
-                            return Task.FromResult(busy);
+                            return Task.FromResult(_troubleUntil > _now() ? PublishedGame.Unavailable : PublishedGame.Busy);
                         }
 
                         if (host != null && !MayStart(host)) {
                             Report($"{host} started {HostLookupLimit} lookups within {HostLookupWindow.TotalSeconds:0.#}s, so the published copy of {gameId} {version} was not looked up.", null);
-                            return Task.FromResult(busy);
+
+                            // Always to try again, also while the feeds are in trouble: the feeds
+                            // were not asked about this version, so nothing says they don't have it.
+                            return Task.FromResult(PublishedGame.Busy);
                         }
+                    }
+
+                    if (joins) {
+                        // A table waits for it now, so it moves to the line of the tables.
+                        running.Background = false;
+                        _backgroundRunning--;
+                        promoted = running.Promoted;
+
+                        return running.Task;
                     }
 
                     // Started on a thread of its own, so it takes the lock to remove itself only
@@ -534,15 +596,16 @@ namespace Octgn.Library.Verification
             var preRelease = false;
             PublishedGame found = null;
 
-            bool trouble;
-            var lists = StartLists(out trouble);
+            bool[] troubled, stuck;
+            var lists = StartLists(out troubled, out stuck);
 
             for (var i = 0; i < _sources.Length; i++) {
                 var source = _sources[i];
 
                 // Each source counts for itself: one that can't be read is asked again next
-                // time, and takes nothing away from what another one answers.
-                var list = lists[i].GetAwaiter().GetResult();
+                // time, and takes nothing away from what another one answers. Nor does one
+                // whose list hangs: that list is not waited for a second time.
+                var list = stuck[i] ? null : lists[i].GetAwaiter().GetResult();
                 if (list == null) {
                     failed = true;
                     continue;

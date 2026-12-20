@@ -15,3 +15,4 @@ A game version that is only published as a pre-release is still checked against,
 The official servers now fetch the other versions of a game in a line of their own, so they never hold up a new table, and a game feed that is down no longer hides the versions another feed has - Kelly E
 OCTGN now waits 20 seconds instead of 15 for the answer when you host a game online - Kelly E
 The host game dialog no longer accepts a password with line breaks or other invisible characters in it - Kelly E
+A game feed that hangs or is down no longer holds up the published version checks against another feed, and a host who goes over 5 new checks a minute is always asked to try again in a moment - Kelly E
