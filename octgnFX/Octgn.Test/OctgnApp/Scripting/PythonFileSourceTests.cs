@@ -229,6 +229,30 @@ namespace Octgn.Test.OctgnApp.Scripting
             Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(script));
         }
 
+        // Published games declare paths that differ in case from their files, such as
+        // scripts/attachCards.py for Scripts/attachcards.py.
+        [TestCase("scripts/actions.py")]
+        [TestCase("Scripts/Actions.py")]
+        [TestCase("SCRIPTS\\ACTIONS.PY")]
+        public void WithASnapshot_ADeclaredScriptIsFound_WhateverTheCaseOfItsPath(string declaredPath) {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Assert.IsTrue(DeclaredScript.IsAllowed(declaredPath));
+            Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(PythonFileSource.GameScriptPath(_gameDirectory, declaredPath)));
+        }
+
+        [TestCase("scripts/actions.py")]
+        [TestCase("Scripts/Actions.py")]
+        [TestCase("SCRIPTS\\ACTIONS.PY")]
+        public void WithNoSnapshot_ADeclaredScriptIsFound_WhateverTheCaseOfItsPath(string declaredPath) {
+            // As in developer mode, where the file is read from disk: true where OCTGN runs.
+            Assume.That(Path.DirectorySeparatorChar == '\\', "File names ignore case on Windows only.");
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            Assert.IsTrue(DeclaredScript.IsAllowed(declaredPath));
+            Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(PythonFileSource.GameScriptPath(_gameDirectory, declaredPath)));
+        }
+
         [Test]
         public void WithASnapshot_ADeclaredScriptThatIsNotAPythonFile_IsRefused() {
             Write("Scripts/actions.txt", "x = 'not hashed'\n");
