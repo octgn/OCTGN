@@ -206,6 +206,46 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
+        public void Read_GivesEachCallerItsOwnCopy() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            GameSnapshot.Install(snapshot);
+
+            var first = snapshot.Read(PathOf("Scripts/actions.py"));
+            for (var i = 0; i < first.Length; i++) first[i] = (byte)'#';
+            var viaStatic = GameSnapshot.ReadAllBytes(PathOf("definition.xml"));
+            for (var i = 0; i < viaStatic.Length; i++) viaStatic[i] = (byte)'#';
+
+            Assert.AreEqual("def a():\n    return 1\n", Encoding.ASCII.GetString(snapshot.Read(PathOf("Scripts/actions.py"))));
+            Assert.AreEqual("def a():\n    return 1\n", snapshot.ReadText(PathOf("Scripts/actions.py")));
+            Assert.AreEqual("<game/>", GameSnapshot.ReadAllText(PathOf("definition.xml")));
+        }
+
+        [Test]
+        public void OpenRead_GivesAStreamThatCannotChangeTheSnapshot() {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            using (var stream = GameSnapshot.OpenRead(PathOf("Scripts/actions.py"))) {
+                Assert.IsFalse(stream.CanWrite);
+                Assert.Throws<UnauthorizedAccessException>(() => ((MemoryStream)stream).GetBuffer());
+            }
+        }
+
+        [Test]
+        public void Files_ListsWhatWasThereWhenTheSnapshotWasTaken() {
+            var snapshot = GameSnapshot.Capture(_gameDirectory);
+            File.Delete(PathOf("Sets/ABC/set.xml"));
+            Write(_gameDirectory, "Scripts/late.py", "x = 1\n");
+
+            var files = snapshot.Files.ToArray();
+
+            Assert.AreEqual(4, files.Length);
+            foreach (var file in files) {
+                Assert.IsTrue(snapshot.Contains(file), file);
+            }
+            Assert.IsTrue(files.Any(x => x.EndsWith(Path.Combine("sets", "abc", "set.xml"), StringComparison.Ordinal)));
+        }
+
+        [Test]
         public void Read_FindsTheFile_HoweverThePathIsWritten() {
             GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
             File.WriteAllText(PathOf("Scripts/actions.py"), "tampered");

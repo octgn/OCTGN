@@ -1,0 +1,260 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using NUnit.Framework;
+using Octgn.DataNew.FileDB;
+
+namespace Octgn.Test.DataNew.FileDB
+{
+    /// <summary>
+    /// What the file database does when a file changes after it was loaded: by default it
+    /// follows the files, and with <see cref="FileDbConfiguration.KeepLoadedData"/> it keeps
+    /// what it loaded. The collection has the shape of the Sets collection in DbContext.
+    /// </summary>
+    [TestFixture, NonParallelizable]
+    public class KeepLoadedDataTests
+    {
+        public class Item
+        {
+            public Guid GameId { get; set; }
+            public Guid Id { get; set; }
+            public string Text { get; set; }
+        }
+
+        private class ItemSerializer : IFileDbSerializer
+        {
+            public int Reads;
+
+            public ICollectionDefinition Def { get; set; }
+
+            public object Deserialize(string fileName) {
+                Interlocked.Increment(ref Reads);
+                var folder = new FileInfo(fileName).Directory;
+                return new Item {
+                    Id = Guid.Parse(folder.Name),
+                    GameId = Guid.Parse(folder.Parent.Parent.Name),
+                    Text = File.ReadAllText(fileName)
+                };
+            }
+
+            public byte[] Serialize(object obj) {
+                throw new NotSupportedException();
+            }
+        }
+
+        private string _root;
+        private Guid _game;
+        private Guid _a;
+        private Guid _b;
+        private ItemSerializer _serializer;
+        private FileDbConfiguration _config;
+        private FileDb _db;
+
+        [SetUp]
+        public void SetUp() {
+            _root = Path.Combine(TestContext.CurrentContext.WorkDirectory, "keep-loaded-data-tests", Guid.NewGuid().ToString());
+            _game = Guid.NewGuid();
+            _a = Guid.NewGuid();
+            _b = Guid.NewGuid();
+            Write(_a, "a as loaded");
+            Write(_b, "b as loaded");
+
+            _serializer = new ItemSerializer();
+            _config = new FileDbConfiguration()
+                .SetDirectory(_root)
+                .DefineCollection<Item>("Sets")
+                .OverrideRoot(x => x.Directory("GameDatabase"))
+                .SetPart(x => x.Property(y => y.GameId))
+                .SetPart(x => x.Directory("Sets"))
+                .SetPart(x => x.Property(y => y.Id))
+                .SetPart(x => x.File("set.xml"))
+                .SetSerializer(_serializer)
+                .Conf()
+                .SetCacheProvider<FullCacheProvider>();
+            _db = new FileDb(_config);
+        }
+
+        [TearDown]
+        public void TearDown() {
+            // Lets go of the file watchers, so that the folder can be deleted.
+            _config.KeepLoadedData();
+            try {
+                Directory.Delete(_root, true);
+            } catch (IOException) {
+            }
+        }
+
+        private string FileOf(Guid id) {
+            return Path.Combine(_root, "GameDatabase", _game.ToString(), "Sets", id.ToString(), "set.xml");
+        }
+
+        private void Write(Guid id, string text) {
+            Directory.CreateDirectory(Path.GetDirectoryName(FileOf(id)));
+            File.WriteAllText(FileOf(id), text);
+        }
+
+        private Item[] Query() {
+            return _db.Query<Item>().By(x => x.GameId, Op.Eq, _game).OrderBy(x => x.Text).ToArray();
+        }
+
+        private string[] QueryText() {
+            return Query().Select(x => x.Text).ToArray();
+        }
+
+        /// <summary>
+        /// Waits for something the file watcher does on another thread.
+        /// </summary>
+        private static bool Eventually(Func<bool> condition) {
+            var timer = Stopwatch.StartNew();
+            while (timer.Elapsed < TimeSpan.FromSeconds(10)) {
+                if (condition()) return true;
+                Thread.Sleep(50);
+            }
+            return condition();
+        }
+
+        /// <summary>
+        /// Long enough for a file watcher to have reacted, had there been one.
+        /// </summary>
+        private static void GiveAWatcherTimeToReact() {
+            Thread.Sleep(750);
+        }
+
+        [Test]
+        public void ByDefault_LoadedFilesAreCached() {
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+
+            Assert.AreEqual(2, _serializer.Reads);
+            Assert.IsFalse(_config.KeepsLoadedData);
+        }
+
+        [Test]
+        public void ByDefault_ADeletedFileIsGoneFromTheNextQuery() {
+            Query();
+
+            File.Delete(FileOf(_b));
+
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+        }
+
+        [Test]
+        public void ByDefault_AChangedFileIsReadAgain() {
+            Query();
+
+            File.WriteAllText(FileOf(_a), "a changed");
+
+            Assert.IsTrue(Eventually(() => QueryText().Contains("a changed")));
+        }
+
+        [Test]
+        public void ByDefault_AFileAddedLaterIsPickedUp() {
+            Query();
+
+            Write(Guid.NewGuid(), "c added");
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded", "c added" }, QueryText());
+        }
+
+        [Test]
+        public void KeepLoadedData_KeepsADeletedFile() {
+            _config.KeepLoadedData();
+            Query();
+
+            File.Delete(FileOf(_b));
+            GiveAWatcherTimeToReact();
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void KeepLoadedData_KeepsADeletedFolder() {
+            _config.KeepLoadedData();
+            Query();
+
+            Directory.Delete(Path.Combine(_root, "GameDatabase", _game.ToString()), true);
+            GiveAWatcherTimeToReact();
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void KeepLoadedData_DoesNotReadAChangedFileAgain() {
+            _config.KeepLoadedData();
+            Query();
+
+            File.WriteAllText(FileOf(_a), "a changed");
+            GiveAWatcherTimeToReact();
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void KeepLoadedData_DoesNotPickUpAFileAddedLater() {
+            _config.KeepLoadedData();
+            Query();
+
+            Write(Guid.NewGuid(), "c added");
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+        }
+
+        [Test]
+        public void KeepLoadedData_TurnedOnAfterLoading_KeepsWhatWasAlreadyLoaded() {
+            Query();
+
+            _config.KeepLoadedData();
+            File.WriteAllText(FileOf(_a), "a changed");
+            File.Delete(FileOf(_b));
+            GiveAWatcherTimeToReact();
+
+            // The folders are listed once more, for the first query after it was turned on.
+            // Deleting b before that query is the same as b not being installed.
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+
+            Write(_b, "b put back");
+            CollectionAssert.AreEqual(new[] { "a as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
+        [Test]
+        public void KeepLoadedData_StopsTheCacheWatchingFiles() {
+            var cache = new FullCacheProvider();
+            Assert.IsTrue(cache.WatchesFiles);
+
+            _config.SetCacheProvider(cache);
+            _config.KeepLoadedData();
+            Assert.IsFalse(cache.WatchesFiles);
+
+            // A cache provider that is set afterwards does not watch either.
+            var later = new FullCacheProvider();
+            _config.SetCacheProvider(later);
+            Assert.IsFalse(later.WatchesFiles);
+        }
+
+        [Test]
+        public void KeepLoadedData_AQueryNarrowsOnlyItsOwnCopyOfTheFolderList() {
+            _config.KeepLoadedData();
+
+            Assert.AreEqual(0, _db.Query<Item>().By(x => x.GameId, Op.Eq, Guid.NewGuid()).Count());
+            Assert.AreEqual(2, Query().Length);
+        }
+
+        [Test]
+        public void ForgetSearchIndex_ListsTheFoldersAgain_AndKeepsWhatWasLoaded() {
+            _config.KeepLoadedData();
+            Query();
+
+            File.WriteAllText(FileOf(_a), "a changed");
+            Write(Guid.NewGuid(), "c added");
+            _config.ForgetSearchIndex();
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded", "c added" }, QueryText());
+        }
+    }
+}

@@ -144,6 +144,8 @@
     <Compile Include="Core\GameFeedManagerTests.cs" />
     <Compile Include="Library\ConfigFileSaveTests.cs" />
     <Compile Include="DataNew\FileDB\CollectionDefinition.cs" />
+    <Compile Include="DataNew\FileDB\KeepLoadedDataTests.cs" />
+    <Compile Include="DataNew\FileDB\VerifiedSearchIndexTests.cs" />
     <Compile Include="Library\XFileOpenTests.cs" />
     <Compile Include="Library\Verification\ClientFingerprintTests.cs" />
     <Compile Include="Library\Verification\GameManifestTests.cs" />

@@ -36,7 +36,7 @@ namespace Octgn.DataNew
             game g = null;
             var fileHash = "";
             // Parses the hashed copy of the definition when the game was verified, the file otherwise.
-            using (var fs = GameSnapshot.OpenRead(fileName))
+            using (var fs = VerifiedGameFile.OpenRead(fileName))
             {
                 g = (game)serializer.Deserialize(fs);
                 if (g == null)
@@ -1439,7 +1439,7 @@ namespace Octgn.DataNew
             var ret = new Set();
             var directory = new FileInfo(fileName).Directory.FullName;
             // When the game was verified this refuses card data that changed since it was hashed.
-            using (var fs = GameSnapshot.OpenRead(fileName))
+            using (var fs = VerifiedGameFile.OpenRead(fileName))
             {
                 var settings = new XmlReaderSettings();
                 settings.Schemas.Add(SetSchema);

@@ -101,11 +101,37 @@ namespace Octgn.Library.Verification
         }
 
         /// <summary>
-        /// The hashed content of a file that the snapshot <see cref="Covers"/>.
+        /// The full paths of the files that were there when the snapshot was taken. A path is
+        /// in lowercase from the game folder on, as the manifest has it.
+        /// </summary>
+        public IEnumerable<string> Files {
+            get {
+                foreach (var file in Manifest.Files) {
+                    yield return _root + file.Key.Replace('/', Path.DirectorySeparatorChar);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The hashed content of a file that the snapshot <see cref="Covers"/>. The caller gets
+        /// its own copy, so nothing it does to the bytes changes what the next reader gets.
         /// </summary>
         /// <exception cref="FileNotFoundException">The file was not there when the snapshot was taken.</exception>
         /// <exception cref="InvalidDataException">The file changed since the snapshot was taken.</exception>
         public byte[] Read(string path) {
+            bool kept;
+            var bytes = Content(path, out kept);
+
+            return kept ? (byte[])bytes.Clone() : bytes;
+        }
+
+        /// <summary>
+        /// The hashed content of a file. When <paramref name="kept"/> is set the array is the
+        /// snapshot's own copy, and must not get out of this class where it could be changed.
+        /// </summary>
+        private byte[] Content(string path, out bool kept) {
+            kept = false;
+
             string canonicalPath;
             if (!TryGetCanonicalPath(path, out canonicalPath))
                 throw new ArgumentException($"'{path}' is not a file the game hash covers.", nameof(path));
@@ -115,7 +141,10 @@ namespace Octgn.Library.Verification
                 throw new FileNotFoundException("The file was added to the game after the game was verified.", path);
 
             byte[] bytes;
-            if (_content.TryGetValue(canonicalPath, out bytes)) return bytes;
+            if (_content.TryGetValue(canonicalPath, out bytes)) {
+                kept = true;
+                return bytes;
+            }
 
             try {
                 bytes = File.ReadAllBytes(path);
@@ -144,7 +173,8 @@ namespace Octgn.Library.Verification
             if (!Contains(path))
                 throw new FileNotFoundException("This file is not one of the game's verified files, so it was not used.", path);
 
-            return Decode(Read(path));
+            bool kept;
+            return Decode(Content(path, out kept));
         }
 
         /// <summary>
@@ -165,7 +195,8 @@ namespace Octgn.Library.Verification
             var snapshot = _current;
             if (snapshot == null || !snapshot.Covers(path)) return File.ReadAllText(path);
 
-            return Decode(snapshot.Read(path));
+            bool kept;
+            return Decode(snapshot.Content(path, out kept));
         }
 
         private static string Decode(byte[] bytes) {
@@ -179,7 +210,11 @@ namespace Octgn.Library.Verification
         /// </summary>
         public static Stream OpenRead(string path) {
             var snapshot = _current;
-            if (snapshot != null && snapshot.Covers(path)) return new MemoryStream(snapshot.Read(path), false);
+            if (snapshot != null && snapshot.Covers(path)) {
+                // A stream that can't be written to, and that doesn't hand out its buffer.
+                bool kept;
+                return new MemoryStream(snapshot.Content(path, out kept), false);
+            }
 
             return File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         }

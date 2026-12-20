@@ -124,13 +124,15 @@ namespace Octgn.Scripting
 
         /// <summary>
         /// The content of a Python file, from wherever <see cref="Locate"/> says it comes from.
+        /// The caller gets its own copy, so nothing it does to the bytes changes what the next
+        /// import gets.
         /// </summary>
         public static byte[] Read(string path) {
             switch (Locate(path)) {
                 case PythonFileOrigin.BuiltIn:
                     string moduleFile;
                     TryGetLibraryModuleFile(path, out moduleFile);
-                    return LibraryModules.Value[moduleFile];
+                    return (byte[])LibraryModules.Value[moduleFile].Clone();
                 case PythonFileOrigin.Snapshot:
                     return GameSnapshot.Current.Read(path);
                 case PythonFileOrigin.Missing:
