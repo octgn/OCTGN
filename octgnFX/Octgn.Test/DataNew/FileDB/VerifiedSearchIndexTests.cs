@@ -160,36 +160,72 @@ namespace Octgn.Test.DataNew.FileDB
         }
 
         [Test]
-        public void ASetFileRemovedAfterTheGameWasVerified_StopsTheLoad() {
+        public void ASetFileRemovedAfterTheGameWasVerified_LoadsFromTheVerifiedCopy() {
             Verify();
 
             File.Delete(SetOf(_game, _b));
 
-            var error = Assert.Throws<UserMessageException>(() => Sets(_game));
-            Assert.AreEqual(VerificationText.GameFilesChangedWhileLoading, error.Message);
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
         }
 
         [Test]
-        public void ASetFolderRemovedAfterTheGameWasVerified_StopsTheLoad() {
+        public void ASetFolderRemovedAfterTheGameWasVerified_LoadsFromTheVerifiedCopy() {
             Verify();
 
             Directory.Delete(Path.GetDirectoryName(SetOf(_game, _b)), true);
 
-            Assert.Throws<UserMessageException>(() => Sets(_game));
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
         }
 
         [Test]
-        public void ASetFileChangedAfterTheGameWasVerified_StopsTheLoad() {
+        public void ASetFileChangedAfterTheGameWasVerified_LoadsFromTheVerifiedCopy() {
             Verify();
 
             File.WriteAllText(SetOf(_game, _b), "b changed");
 
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+        }
+
+        [Test]
+        public void ASetFileThatIsLockedAfterTheGameWasVerified_LoadsFromTheVerifiedCopy() {
+            Verify();
+
+            using (new FileStream(SetOf(_game, _b), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
+                CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+            }
+        }
+
+        [Test]
+        public void OnceTheCardsAreLoaded_TheVerifiedCardDataCanBeLetGo() {
+            Verify();
+            Sets(_game);
+
+            GameSnapshot.Current.ReleaseCardData();
+            Directory.Delete(GameFolder(_game), true);
+
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+            CollectionAssert.AreEqual(new[] { "another game", "the game" }, Games());
+        }
+
+        [Test]
+        public void CardDataThatIsReadAgainAfterItWasLetGo_AndWasChangedOrRemoved_StopsTheLoad() {
+            Verify();
+            GameSnapshot.Current.ReleaseCardData();
+
+            File.WriteAllText(SetOf(_game, _b), "b changed");
+
+            var error = Assert.Throws<UserMessageException>(() => Sets(_game));
+            Assert.AreEqual(VerificationText.GameFilesChangedWhileLoading, error.Message);
+
+            File.Delete(SetOf(_game, _b));
+
             Assert.Throws<UserMessageException>(() => Sets(_game));
         }
 
         [Test]
-        public void ASetFileThatCannotBeRead_StopsTheLoad() {
+        public void CardDataThatIsReadAgainAfterItWasLetGo_AndCannotBeRead_StopsTheLoad() {
             Verify();
+            GameSnapshot.Current.ReleaseCardData();
 
             using (new FileStream(SetOf(_game, _b), FileMode.Open, FileAccess.ReadWrite, FileShare.None)) {
                 var error = Assert.Throws<UserMessageException>(() => Sets(_game));
@@ -198,6 +234,24 @@ namespace Octgn.Test.DataNew.FileDB
 
             // Nothing was kept from the failed load.
             CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+        }
+
+        [Test]
+        public void WhatWasLoadedBeforeTheGameWasVerified_IsLoadedAgainAsVerified() {
+            // Something read the game before it was verified, and the database kept it.
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as verified" }, Sets(_game));
+            CollectionAssert.AreEqual(new[] { "another game's set" }, Sets(_otherGame));
+            Games();
+
+            File.WriteAllText(SetOf(_game, _b), "b as it is verified");
+            File.WriteAllText(DefinitionOf(_game), "the game as it is verified");
+            File.WriteAllText(SetOf(_otherGame, _a), "another game's set, changed");
+            Verify();
+
+            CollectionAssert.AreEqual(new[] { "a as verified", "b as it is verified" }, Sets(_game));
+            CollectionAssert.AreEqual(new[] { "another game", "the game as it is verified" }, Games());
+            // Another game's data is not verified here, and stays as it was loaded.
+            CollectionAssert.AreEqual(new[] { "another game's set" }, Sets(_otherGame));
         }
 
         [Test]

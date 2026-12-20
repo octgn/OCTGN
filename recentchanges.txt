@@ -1,6 +1,7 @@
 Fixed default markers having no count and can't drag off card
-A game table now loads its game's definition and card data once and keeps them in memory, so files changed or deleted during a game no longer affect it (developer mode still reloads changed files)
-Games at a table now run from a verified copy of their scripts, definition and card data, taken when the table opens (first step of script validation)
-Players' game files are now compared when they join a table: a warning and a mark show who differs from the host's copy, developer mode tables are clearly marked, and a developer mode client can only join a developer mode table
-Developer mode tables are now marked [DEV MODE] in the game list
-On the official servers, tables of a published game are now checked against the published package: a player whose game files differ from it is not let in
+A game table now loads its game's definition and card data once and keeps them in memory, so files changed or deleted during a game no longer affect it (developer mode still reloads changed files) - Kelly E
+Games at a table now run from a verified copy of their scripts, definition and card data, taken when the table opens (first step of script validation) - Kelly E
+Players' game files are now compared when they join a table: a warning and a mark show who differs from the host's copy, developer mode tables are clearly marked, and a developer mode client can only join a developer mode table - Kelly E
+Developer mode tables are now marked [DEV MODE] in the game list - Kelly E
+A game's scripts must be .py files inside the game's own folder: OCTGN no longer runs any other declared script or imports Python files from outside the game's folder or from a zip archive, in developer mode too, and o8build refuses to package a game that declares such a script - Kelly E
+On the official servers, tables of a published game are now checked against the published package: a player whose game files differ from it is not let in - Kelly E

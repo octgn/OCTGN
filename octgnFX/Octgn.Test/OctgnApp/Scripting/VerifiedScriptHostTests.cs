@@ -21,6 +21,8 @@ namespace Octgn.Test.OctgnApp.Scripting
         [SetUp]
         public void SetUp() {
             GameSnapshot.Install(null);
+            PythonFileSource.UseGameDirectory(null);
+            PythonFileSource.ImportRefused = null;
             _gameDirectory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "verified-script-host-tests", Guid.NewGuid().ToString());
             Write("definition.xml", "<game/>");
             Write("Scripts/actions.py", "import helper\ndef draw(): return helper.value()\n");
@@ -33,10 +35,36 @@ namespace Octgn.Test.OctgnApp.Scripting
         [TearDown]
         public void TearDown() {
             GameSnapshot.Install(null);
+            PythonFileSource.UseGameDirectory(null);
+            PythonFileSource.ImportRefused = null;
             try {
                 Directory.Delete(_gameDirectory, true);
             } catch (IOException) {
             }
+            try {
+                Directory.Delete(OutsideFolder, true);
+            } catch (IOException) {
+            }
+        }
+
+        /// <summary>
+        /// A folder next to the game's folder, for Python files that are not the game's.
+        /// </summary>
+        private string OutsideFolder => _gameDirectory + "-outside";
+
+        private string WriteOutside(string name, string content) {
+            Directory.CreateDirectory(OutsideFolder);
+            var path = Path.Combine(OutsideFolder, name);
+            File.WriteAllText(path, content);
+            return path;
+        }
+
+        // A zip archive that holds one module, zmod.py, with the line: v = 'FROM A ZIP'
+        private const string ZipWithOneModule =
+            "UEsDBBQAAAAAAAAAIVAgd8VPEQAAABEAAAAHAAAAem1vZC5weXYgPSAnRlJPTSBBIFpJUCcKUEsBAhQDFAAAAAAAAAAhUCB3xU8RAAAAEQAAAAcAAAAAAAAAAAAAAIABAAAAAHptb2QucHlQSwUGAAAAAAEAAQA1AAAANgAAAAAA";
+
+        private static string AddToImportPath(string folder) {
+            return "import sys\nsys.path.append(r'" + folder + "')\n";
         }
 
         private string Write(string relativePath, string content) {
@@ -51,9 +79,7 @@ namespace Octgn.Test.OctgnApp.Scripting
         }
 
         private ScriptEngine CreateEngine() {
-            var setup = Python.CreateRuntimeSetup(null);
-            setup.HostType = typeof(VerifiedScriptHost);
-            var engine = Python.GetEngine(new ScriptRuntime(setup));
+            var engine = VerifiedScriptHost.CreateEngine();
             engine.SetSearchPaths(new[] { PythonFileSource.LibraryDirectory, _gameDirectory, PathOf("Scripts") });
             return engine;
         }
@@ -192,6 +218,97 @@ namespace Octgn.Test.OctgnApp.Scripting
                 + "print a + '|' + b";
 
             Assert.AreEqual("data file|written", Run(code));
+        }
+
+        [Test]
+        public void DeveloperMode_CannotImportAPythonFileOutsideTheGameFolder() {
+            var outside = WriteOutside("shared.py", "v = 'OUTSIDE'\n");
+            var refused = new System.Collections.Generic.List<string>();
+            PythonFileSource.ImportRefused = refused.Add;
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("No module named shared", Run(AddToImportPath(OutsideFolder) + "import shared\nprint shared.v"));
+            StringAssert.Contains("No module named shared", Run(AddToImportPath(OutsideFolder) + "import shared\nprint shared.v"));
+
+            // The game developer is told why, once for the file.
+            CollectionAssert.AreEqual(new[] { outside }, refused);
+        }
+
+        [Test]
+        public void DeveloperMode_CannotImportAPackageOutsideTheGameFolder() {
+            Directory.CreateDirectory(Path.Combine(OutsideFolder, "sharedpkg"));
+            File.WriteAllText(Path.Combine(OutsideFolder, "sharedpkg", "__init__.py"), "v = 'OUTSIDE'\n");
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("No module named sharedpkg", Run(AddToImportPath(OutsideFolder) + "import sharedpkg\nprint sharedpkg.v"));
+        }
+
+        [Test]
+        public void Verified_CannotImportAPythonFileOutsideTheGameFolder() {
+            WriteOutside("shared.py", "v = 'OUTSIDE'\n");
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("No module named shared", Run(AddToImportPath(OutsideFolder) + "import shared\nprint shared.v"));
+        }
+
+        [Test]
+        public void ImportsFromAFolderOfTheGameThatAScriptAddsToTheImportPath([Values(false, true)] bool verified) {
+            // Some games keep modules in a folder of their own and add it to the path themselves.
+            Write("lib/extra.py", "v = 'FROM LIB'\n");
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            Assert.AreEqual("FROM LIB ORIGINAL", Run(AddToImportPath(PathOf("lib")) + "import extra\nprint extra.v, draw()"));
+        }
+
+        [Test]
+        public void StillLoadsDotNetAssemblies([Values(false, true)] bool verified) {
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            Assert.AreEqual(
+                "XmlDocument",
+                Run("import clr\nclr.AddReference('System.Xml')\nfrom System.Xml import XmlDocument\nprint XmlDocument.__name__"));
+        }
+
+        [Test]
+        public void NothingIsImportedFromAZipArchive([Values(false, true)] bool verified, [Values(false, true)] bool insideTheGame) {
+            // Python opens an archive by itself, so its content is neither verified nor kept
+            // to the game's folder.
+            var archive = insideTheGame ? PathOf("Scripts/helpers.zip") : Path.Combine(OutsideFolder, "helpers.zip");
+            Directory.CreateDirectory(Path.GetDirectoryName(archive));
+            File.WriteAllBytes(archive, Convert.FromBase64String(ZipWithOneModule));
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("No module named zmod", Run(AddToImportPath(archive) + "import zmod\nprint zmod.v"));
+        }
+
+        [Test]
+        public void TheZipImporterItselfCannotBeImported([Values(false, true)] bool verified) {
+            if (verified) GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            StringAssert.Contains("ImportError", Run("try:\n    import zipimport\n    print 'IMPORTED'\nexcept ImportError:\n    print 'ImportError'"));
+        }
+
+        [Test]
+        public void DeveloperMode_ImportsTheGamesOwnFilesAsTheyAre() {
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+            Write("Scripts/helper.py", "def value(): return 'EDITED BY A GAME DEVELOPER'\n");
+            Write("Scripts/added.py", "v = 'ADDED'\n");
+
+            Assert.AreEqual(
+                "EDITED BY A GAME DEVELOPER ADDED (1, 2)",
+                Run("import collections, added\nprint draw(), added.v, tuple(collections.namedtuple('P', 'x y')(1, 2))"));
+        }
+
+        [Test]
+        public void WithNoGameRunning_PythonFilesAreReadFromAnywhere() {
+            WriteOutside("shared.py", "v = 'OUTSIDE'\n");
+
+            Assert.AreEqual("OUTSIDE", Run(AddToImportPath(OutsideFolder) + "import shared\nprint shared.v"));
         }
 
         [Test]

@@ -15,6 +15,8 @@ namespace Octgn.Test.OctgnApp.Scripting
         [SetUp]
         public void SetUp() {
             GameSnapshot.Install(null);
+            PythonFileSource.UseGameDirectory(null);
+            PythonFileSource.ImportRefused = null;
             _gameDirectory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "python-file-source-tests", Guid.NewGuid().ToString());
             Write("definition.xml", "<game/>");
             Write("Scripts/actions.py", "import helper\n");
@@ -24,6 +26,8 @@ namespace Octgn.Test.OctgnApp.Scripting
         [TearDown]
         public void TearDown() {
             GameSnapshot.Install(null);
+            PythonFileSource.UseGameDirectory(null);
+            PythonFileSource.ImportRefused = null;
             try {
                 Directory.Delete(_gameDirectory, true);
             } catch (IOException) {
@@ -225,6 +229,30 @@ namespace Octgn.Test.OctgnApp.Scripting
             Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(script));
         }
 
+        // Published games declare paths that differ in case from their files, such as
+        // scripts/attachCards.py for Scripts/attachcards.py.
+        [TestCase("scripts/actions.py")]
+        [TestCase("Scripts/Actions.py")]
+        [TestCase("SCRIPTS\\ACTIONS.PY")]
+        public void WithASnapshot_ADeclaredScriptIsFound_WhateverTheCaseOfItsPath(string declaredPath) {
+            GameSnapshot.Install(GameSnapshot.Capture(_gameDirectory));
+
+            Assert.IsTrue(DeclaredScript.IsAllowed(declaredPath));
+            Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(PythonFileSource.GameScriptPath(_gameDirectory, declaredPath)));
+        }
+
+        [TestCase("scripts/actions.py")]
+        [TestCase("Scripts/Actions.py")]
+        [TestCase("SCRIPTS\\ACTIONS.PY")]
+        public void WithNoSnapshot_ADeclaredScriptIsFound_WhateverTheCaseOfItsPath(string declaredPath) {
+            // As in developer mode, where the file is read from disk: true where OCTGN runs.
+            Assume.That(Path.DirectorySeparatorChar == '\\', "File names ignore case on Windows only.");
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+
+            Assert.IsTrue(DeclaredScript.IsAllowed(declaredPath));
+            Assert.AreEqual("import helper\n", PythonFileSource.ReadGameScript(PythonFileSource.GameScriptPath(_gameDirectory, declaredPath)));
+        }
+
         [Test]
         public void WithASnapshot_ADeclaredScriptThatIsNotAPythonFile_IsRefused() {
             Write("Scripts/actions.txt", "x = 'not hashed'\n");
@@ -260,6 +288,44 @@ namespace Octgn.Test.OctgnApp.Scripting
             var script = PythonFileSource.GameScriptPath(_gameDirectory, "Scripts/actions.txt");
 
             Assert.AreEqual("x = 'edited by a game developer'\n", PythonFileSource.ReadGameScript(script));
+        }
+
+        [Test]
+        public void WithAGameDirectoryAndNoSnapshot_OnlyTheGamesPythonFilesAreThere() {
+            PythonFileSource.UseGameDirectory(_gameDirectory);
+            var outside = Path.Combine(Path.GetDirectoryName(_gameDirectory), "elsewhere-" + Path.GetFileName(_gameDirectory), "shared.py");
+            var sameStart = _gameDirectory + "-other" + Path.DirectorySeparatorChar + "shared.py";
+
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(_gameDirectory, "Scripts", "helper.py")));
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(_gameDirectory, "Scripts", "not-there-yet.py")));
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(_gameDirectory.ToUpperInvariant(), "lib", "extra.py")));
+            Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(outside));
+            Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(sameStart));
+            Assert.AreEqual(PythonFileOrigin.Missing, PythonFileSource.Locate(Path.Combine(_gameDirectory, "..", "shared.py")));
+            Assert.AreEqual(PythonFileOrigin.BuiltIn, PythonFileSource.Locate(LibraryFile("collections.py")));
+            Assert.AreEqual(PythonFileOrigin.Disk, PythonFileSource.Locate(Path.Combine(Path.GetDirectoryName(_gameDirectory), "data.json")));
+            Assert.Throws<FileNotFoundException>(() => PythonFileSource.Read(outside));
+        }
+
+        [Test]
+        public void ARefusedImport_IsReportedOnce_AndOnlyForAFileThatIsThere() {
+            var outsideFolder = _gameDirectory + "-outside";
+            Directory.CreateDirectory(outsideFolder);
+            try {
+                var there = Path.Combine(outsideFolder, "shared.py");
+                File.WriteAllText(there, "x = 1\n");
+                var refused = new System.Collections.Generic.List<string>();
+                PythonFileSource.ImportRefused = refused.Add;
+                PythonFileSource.UseGameDirectory(_gameDirectory);
+
+                PythonFileSource.Locate(there);
+                PythonFileSource.Locate(there);
+                PythonFileSource.Locate(Path.Combine(outsideFolder, "never-existed.py"));
+
+                CollectionAssert.AreEqual(new[] { there }, refused);
+            } finally {
+                Directory.Delete(outsideFolder, true);
+            }
         }
 
         [Test]

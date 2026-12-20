@@ -142,10 +142,12 @@
 #endif
                                 path = Path.Combine(
                                     i.FullName, def.Parts.First(x => x.PartType == PartType.File).PartString);
-                                if (def.Config.HasFailedToLoad(path)) continue;
                                 if (def.Config.Cache != null) obj = def.Config.Cache.GetObjectFromPath<T>(path);
                                 if (obj == null)
                                 {
+                                    // Only a file that is not loaded can be left out as failed: another
+                                    // query may have loaded it while this file failed for a third one.
+                                    if (def.Config.HasFailedToLoad(path)) continue;
                                     obj = def.Config.Cached(path, (T)def.Serializer.Deserialize(path));
                                 }
 #if(!DEBUG)

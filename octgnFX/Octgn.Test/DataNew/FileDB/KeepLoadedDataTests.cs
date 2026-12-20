@@ -372,6 +372,18 @@ namespace Octgn.Test.DataNew.FileDB
             Assert.AreEqual(1, _serializer.Reads);
         }
 
+        [Test]
+        public void KeepLoadedData_AFileThatIsLoaded_StaysEvenIfAnotherQueryFailedOnIt() {
+            _config.KeepLoadedData();
+            Query();
+
+            // One query loaded b. Another one, reading it at the same time, failed on it.
+            _config.RememberFailedLoad(FileOf(_b));
+
+            CollectionAssert.AreEqual(new[] { "a as loaded", "b as loaded" }, QueryText());
+            Assert.AreEqual(2, _serializer.Reads);
+        }
+
 #if !DEBUG
         // Only a release build skips a file it can't load. A debug build lets the error through.
         [Test]

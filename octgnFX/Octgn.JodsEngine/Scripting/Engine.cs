@@ -100,6 +100,9 @@ namespace Octgn.Scripting
                 search.Add(workingDirectory);
                 _engine.SetSearchPaths(search);
             }
+            // Scripts import Python files from the game's own folder only, in developer mode too.
+            PythonFileSource.UseGameDirectory(Program.GameEngine != null ? workingDirectory : null);
+            PythonFileSource.ImportRefused = ReportRefusedImport;
             //var workingDirectory = Directory.GetCurrentDirectory();
             if (Program.GameEngine != null)
             {
@@ -127,8 +130,19 @@ namespace Octgn.Scripting
             }
             
             Log.Debug("Loading Scripts...");
-            foreach (var scriptPath in GameScriptPaths(workingDirectory))
+            // In the order the game declares them. A verified table reads each script from the
+            // copy that was hashed, so a script that was deleted since still runs.
+            foreach (var declaredPath in Program.GameEngine.Definition.Scripts)
             {
+                if (!DeclaredScript.IsAllowed(declaredPath))
+                {
+                    // The same in developer mode, so that a game can't depend on a script
+                    // that the players' tables would not run.
+                    Program.GameMess.Warning("Could not load script " + declaredPath + ": " + DeclaredScript.Rule + ".");
+                    continue;
+                }
+
+                var scriptPath = PythonFileSource.GameScriptPath(workingDirectory, declaredPath);
                 try
                 {
                     Log.DebugFormat("Loading Script {0}", scriptPath);
@@ -151,29 +165,17 @@ namespace Octgn.Scripting
         }
 
         /// <summary>
-        /// The scripts to run, in the order the game declares them. A verified table takes the
-        /// list from the game definition that was hashed, not from the files that are on disk
-        /// now, so a script that was deleted since still runs from its hashed copy. Developer
-        /// mode and a local table run the script files that are there.
-        /// </summary>
-        private static string[] GameScriptPaths(string gameDirectory)
-        {
-            var definition = Program.GameEngine.Definition;
-            if (GameSnapshot.Current == null)
-                return definition.GetScripts().Select(x => x.Path).ToArray();
-
-            return definition.Scripts.Select(x => PythonFileSource.GameScriptPath(gameDirectory, x)).ToArray();
-        }
-
-        /// <summary>
         /// Creates the Python engine with a host that decides which Python files an import can
         /// see. See <see cref="PythonFileSource"/>.
         /// </summary>
         private static ScriptEngine CreatePythonEngine()
         {
-            var setup = Python.CreateRuntimeSetup(null);
-            setup.HostType = typeof(VerifiedScriptHost);
-            return Python.GetEngine(new ScriptRuntime(setup));
+            return VerifiedScriptHost.CreateEngine();
+        }
+
+        private static void ReportRefusedImport(string path)
+        {
+            Program.GameMess.Warning("Could not import " + path + ": " + DeclaredScript.Rule + ".");
         }
 
         public TracebackDelegate OnTraceback(TraceBackFrame frame, string result, object payload)
