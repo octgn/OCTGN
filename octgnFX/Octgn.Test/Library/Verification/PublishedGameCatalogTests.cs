@@ -775,6 +775,36 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
+        public void OtherVersions_AListThatIsTooSlowForThem_IsStillWaitedForByATable()
+        {
+            using (var gate = new ManualResetEventSlim(false))
+            {
+                var clock = new Clock();
+                var feed = new Feed().Publish(GameId, V10, "1.0").Publish(GameId, V11, "1.1");
+                var catalog = new PublishedGameCatalog(new[] { feed }, clock.Read);
+
+                Assert.AreEqual(PublishedGameStatus.Known, catalog.Lookup(GameId, V10).Status);
+
+                // The list is read again, slowly. A table of 1.0 only waits a moment for its other versions.
+                clock.Now += catalog.FeedListLifetime + TimeSpan.FromSeconds(1);
+                feed.ListGate = gate;
+                Assert.AreEqual(0, Others(catalog, V10, 0.05).Count);
+                Assert.IsTrue(SpinWait.SpinUntil(() => Volatile.Read(ref feed.Listed) == 2, TimeSpan.FromSeconds(10)));
+
+                // The table of another host, of a version that was not checked before, has
+                // the time of a table, and waits for that same list.
+                var table = catalog.LookupAsync(GameId, V11, TimeSpan.FromSeconds(30), "a host");
+                Assert.IsFalse(table.Wait(TimeSpan.FromMilliseconds(200)), "It is not sent away because the list was too slow for somebody's other versions");
+
+                gate.Set();
+
+                Assert.IsTrue(table.Wait(TimeSpan.FromSeconds(10)));
+                Assert.AreEqual(FingerprintOf("1.1"), table.Result.Fingerprint);
+                Assert.AreEqual(2, feed.Listed, "Everybody shared one read of the list");
+            }
+        }
+
+        [Test]
         public void OtherVersions_APreRelease_IsStillOne_WhenTheFeedGoesDownAfterItsListRanOut()
         {
             var clock = new Clock();

@@ -233,7 +233,7 @@ namespace Octgn.Library.Verification
                         // A feed that keeps a lookup longer than a host can wait is in trouble.
                         if (feeds) {
                             _troubleUntil = _now() + TroubleLifetime;
-                            TooSlow(_listing);
+                            TooSlow(_listing, true);
                         } else feeds = _troubleUntil > _now();
                     }
 
@@ -288,9 +288,11 @@ namespace Octgn.Library.Verification
                 await Task.WhenAny(awaited, deadline).ConfigureAwait(false);
 
                 if (!awaited.IsCompleted) {
-                    // The next tables don't wait for a list that took this long.
+                    // The next tables don't wait with their other versions for a list that
+                    // took this long. The lookup of a table's own version has more time than
+                    // this, and still waits for it.
                     lock (_lock) {
-                        TooSlow(lists);
+                        TooSlow(lists, false);
                     }
                 }
             }
@@ -360,11 +362,17 @@ namespace Octgn.Library.Verification
         /// Notes which of these reads are still running: they took longer than somebody
         /// could wait. Called with the lock.
         /// </summary>
-        private void TooSlow(Task<FeedList>[] lists) {
+        /// <param name="forATable">
+        /// Whether that was the lookup of a table's own version, which waits as long as a
+        /// host can. Only then no later lookup waits for the read either: the other versions
+        /// of a table are waited for much shorter, and a list that is too slow for them may
+        /// well be in time for a table.
+        /// </param>
+        private void TooSlow(Task<FeedList>[] lists, bool forATable) {
             for (var i = 0; i < lists.Length; i++) {
                 if (lists[i] == null || lists[i].IsCompleted || lists[i] != _listing[i]) continue;
 
-                _stuckListing[i] = lists[i];
+                if (forATable) _stuckListing[i] = lists[i];
                 _listTroubleUntil[i] = _now() + TroubleLifetime;
             }
         }
