@@ -167,6 +167,7 @@
     <Compile Include="GameServiceClient.cs" />
     <Compile Include="HostedGames.cs" />
     <Compile Include="NetworkHelper.cs" />
+    <Compile Include="PublishedGames.cs" />
     <Compile Include="Service.cs">
       <SubType>Component</SubType>
     </Compile>

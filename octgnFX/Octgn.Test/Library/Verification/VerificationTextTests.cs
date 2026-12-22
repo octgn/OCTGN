@@ -94,13 +94,12 @@ namespace Octgn.Test.Library.Verification
         }
 
         [Test]
-        public void Player_DifferentFilesFromThePublishedGame_SaysItWasComparedWithThePublishedVersion()
+        public void Player_WithAnotherVersionOfThePublishedGame_IsNotMarked()
         {
-            Assert.AreEqual("Differs from published", VerificationText.PlayerBadge(TableVerification.Published, Table, Other, false, false));
-
-            var detail = VerificationText.PlayerDetail(TableVerification.Published, Table, Other, false, false, "Ann", false);
-            StringAssert.Contains("published version", detail);
-            StringAssert.DoesNotContain("host", detail);
+            // The server lets in only players whose files are published ones. A player who
+            // differs from the table there has another published version of the game.
+            Assert.IsNull(VerificationText.PlayerBadge(TableVerification.Published, Table, Other, false, false));
+            Assert.IsNull(VerificationText.PlayerDetail(TableVerification.Published, Table, Other, false, false, "Ann", false));
         }
 
         [TestCase(TableVerification.Developer)]

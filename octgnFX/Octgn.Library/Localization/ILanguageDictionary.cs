@@ -51,6 +51,9 @@ namespace Octgn.Library.Localization
         string ServerMessage__PlayerKicked { get; }
         string ServerMessage__NoGameFingerprint { get; }
         string ServerMessage__DeveloperModeNotAllowed { get; }
+        string ServerMessage__NotAPublishedVersion_Format { get; }
+        string ServerMessage__NotThePublishedFiles_Format { get; }
+        string ServerMessage__NoPublishedCopyOfYourVersion_Format { get; }
 
         string UpdateMessage__CheckingGame_Format { get; }
         string UpdateMessage__UpdatingGame_Format { get; }
@@ -287,6 +290,21 @@ namespace Octgn.Library.Localization
         public string ServerMessage__DeveloperModeNotAllowed
         {
             get { return "You are running OCTGN in developer mode, and this table doesn't allow it. Only a table whose host runs in developer mode does. Start OCTGN normally to join this one."; }
+        }
+
+        public string ServerMessage__NotAPublishedVersion_Format
+        {
+            get { return "Version {1} of {0} is not a published version of the game, so it can't be played on this server. Update the game and host again. To test a game you are working on, start OCTGN in developer mode."; }
+        }
+
+        public string ServerMessage__NotThePublishedFiles_Format
+        {
+            get { return "Your game files are not the same as the published version {1} of {0}. Reinstall the game and try again."; }
+        }
+
+        public string ServerMessage__NoPublishedCopyOfYourVersion_Format
+        {
+            get { return "You have version {1} of {0}. This table plays version {2} and could not find a published version {1} to check your game files against. Update the game and try again. If it is already up to date, ask the host to open a new table."; }
         }
 
         public string UpdateMessage__CheckingGame_Format

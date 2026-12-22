@@ -99,6 +99,10 @@
     <Compile Include="Verification\DeclaredScript.cs" />
     <Compile Include="Verification\GameManifest.cs" />
     <Compile Include="Verification\GameSnapshot.cs" />
+    <Compile Include="Verification\PublishedGame.cs" />
+    <Compile Include="Verification\PublishedGameCatalog.cs" />
+    <Compile Include="Verification\PublishedGameIndex.cs" />
+    <Compile Include="Verification\PublishedVersions.cs" />
     <Compile Include="Verification\VerificationText.cs" />
     <Compile Include="LimitedMemoryAppender.cs" />
     <Compile Include="Localization\ILanguageDictionary.cs" />

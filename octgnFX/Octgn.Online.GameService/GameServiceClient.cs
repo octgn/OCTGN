@@ -81,6 +81,12 @@ namespace Octgn.Online.GameService
                     if (game.HostUser == null) throw new InvalidOperationException("game.HostUser is null");
 
                     return game;
+                } catch (PublishedGameNotCheckedException ex) {
+                    Log.Warn($"{nameof(ChatClient_RequestReceived)}: {args.Request.Origin}: {ex.Message}");
+
+                    // The host is told why, in words they can act on: trying again works
+                    // as soon as the lookup that is still running has finished.
+                    return new ErrorResponseData(Communication.ErrorResponseCodes.UnhandledServerError, ex.Message, false);
                 } catch (Exception ex) {
                     Log.Error($"{nameof(ChatClient_RequestReceived)}", ex);
 
